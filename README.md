@@ -112,6 +112,9 @@ xcodebuild -project Clausage.xcodeproj -scheme ClausageTests -derivedDataPath bu
 # Compile check: Mac app and widget, then iPhone app and widgets
 xcodebuild -project Clausage.xcodeproj -scheme Clausage -derivedDataPath build-dbg CODE_SIGNING_ALLOWED=NO build
 xcodebuild -project Clausage.xcodeproj -scheme ClausageiOS -sdk iphonesimulator -derivedDataPath build-ios CODE_SIGNING_ALLOWED=NO build
+
+# The Python tools (releases page, logo geometry): standard library only
+python3 -m unittest discover -s tools/tests
 ```
 
 `build-dbg/` and `build-ios/` are gitignored.
