@@ -152,23 +152,3 @@ struct TallyLoader: View {
         }
     }
 }
-
-// MARK: Chips
-
-/// Small capsule chip: plan badge, "Limiting now", Keychain / App Group tags.
-struct BrandChip: View {
-    let text: String
-    var size: CGFloat = 11
-    var fill: Color = Color("Sand2")
-    var ink: Color = Color("Ink")
-
-    var body: some View {
-        Text(text)
-            .font(.system(size: size, weight: .semibold))
-            .foregroundStyle(ink)
-            .padding(.vertical, size * 0.36).padding(.horizontal, size * 0.64)
-            .background(fill, in: Capsule())
-            .lineLimit(1)
-            .fixedSize()
-    }
-}

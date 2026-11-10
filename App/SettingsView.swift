@@ -28,14 +28,10 @@ enum SettingsColor {
     static let hairline = dynamic(0x26231F, 0.10, dark: 0xF4EDE2, 0.09)
     static let text = dynamic(0x26231F, dark: 0xF4EDE2)
     static let secondary = dynamic(0x766E64, dark: 0xADA497)
-    static let tertiary = dynamic(0x8A8278, dark: 0x8F867A)
     static let ember = rgb(0xFF4A1C)
     static let onEmber = Color.white
-    /// Plan chip in pane headers.
-    static let chip = dynamic(0xE8DFCF, dark: 0xF4EDE2, 0.08)
     /// Unselected threshold chip.
     static let control = dynamic(0x26231F, 0.07, dark: 0xF4EDE2, 0.08)
-    static var textNS: NSColor { ns(0x26231F, 1, dark: 0xF4EDE2, 1) }
     static let selectedRow = dynamic(0xFF4A1C, 0.18, dark: 0xFF4A1C, 0.30)
     /// Secondary (.bordered) button text: Ember Deep in light mode for contrast, a lighter Ember in dark.
     static let buttonText = dynamic(0xC23B14, dark: 0xFF6A40)

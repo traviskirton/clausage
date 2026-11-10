@@ -2,12 +2,6 @@ import Foundation
 
 /// Linear "at this pace" projection for a usage window.
 enum Forecast {
-    struct Summary {
-        let text: String
-        /// true when the limit would be hit before the window resets
-        let warning: Bool
-    }
-
     /// Fraction (0...1) of the window that has elapsed, or nil if unknown / already reset.
     static func elapsed(_ l: UsageLimit, now: Date = Date()) -> Double? {
         guard let r = l.resetsAt else { return nil }
@@ -24,11 +18,6 @@ enum Forecast {
         return hit < r ? hit : nil
     }
 
-    static func projectedEnd(_ l: UsageLimit, now: Date = Date()) -> Double? {
-        guard let e = elapsed(l, now: now), e > 0.05 else { return nil }
-        return min(l.percent / e, 100)
-    }
-
     static func timeText(_ d: Date, window: TimeInterval) -> String {
         window > 86_400
             ? d.formatted(.dateTime.weekday(.abbreviated).hour().minute())
@@ -41,17 +30,6 @@ enum Forecast {
     /// 85% to under 95% warning (near critical), 95% and up critical.
     static func level(_ l: UsageLimit) -> Level {
         l.percent >= 95 ? .critical : (l.percent >= 85 ? .warning : .normal)
-    }
-
-    static func summary(_ l: UsageLimit, now: Date = Date()) -> Summary? {
-        if let hit = hitDate(l, now: now) {
-            let name = l.kind == "session" ? "Session" : "Weekly"
-            return Summary(text: "\(name) limit by \(timeText(hit, window: l.windowLength)) at this pace", warning: true)
-        }
-        if let end = projectedEnd(l, now: now) {
-            return Summary(text: "On pace to finish near \(Int(end.rounded()))%", warning: false)
-        }
-        return nil
     }
 }
 
