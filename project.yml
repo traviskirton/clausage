@@ -162,6 +162,7 @@ targets:
       - Shared/SignInPolicy.swift
       - Shared/ChartLabelPlacement.swift
       - Shared/LogoRays.swift
+      - SharedUI/UsageTimeline.swift
       - App/ContributorsScan.swift
       - App/MenuBarIcon.swift
       - App/Prefs.swift
