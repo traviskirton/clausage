@@ -99,6 +99,23 @@ open Clausage.xcodeproj
 
 Schemes: **Clausage** (Mac app and widget), **ClausageiOS** (iPhone app and widgets), **ClausageTests** (unit tests). To run on your own devices, set `DEVELOPMENT_TEAM` in `project.yml` to your team and change the `com.postfl.clausage` bundle IDs, App Group and Keychain group to ones you own.
 
+To run the Mac app, pick the **Clausage** scheme and press Run, or use `./build.sh install`: it builds a signed Release copy, replaces `/Applications/Clausage.app` and relaunches it. The widget and notifications only work from a signed copy in `/Applications`.
+
+### Tests and command-line builds
+
+None of these need a signing team.
+
+```sh
+# Unit tests: usage parsing, forecasts, the weekly chart, sample plans, the Claude Code breakdown
+xcodebuild -project Clausage.xcodeproj -scheme ClausageTests -derivedDataPath build-dbg CODE_SIGNING_ALLOWED=NO test
+
+# Compile check: Mac app and widget, then iPhone app and widgets
+xcodebuild -project Clausage.xcodeproj -scheme Clausage -derivedDataPath build-dbg CODE_SIGNING_ALLOWED=NO build
+xcodebuild -project Clausage.xcodeproj -scheme ClausageiOS -sdk iphonesimulator -derivedDataPath build-ios CODE_SIGNING_ALLOWED=NO build
+```
+
+`build-dbg/` and `build-ios/` are gitignored.
+
 ## Feedback
 
 Spotted wrong numbers or have an idea? [Open an issue](../../issues), or use **Send Feedback** in the app.
