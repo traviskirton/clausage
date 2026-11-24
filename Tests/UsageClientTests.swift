@@ -15,6 +15,8 @@ final class UsageClientTests: XCTestCase {
         XCTAssertEqual(org.id, "chat-org")
         XCTAssertEqual(org.name, "Sample")
         XCTAssertEqual(org.plan, Plan(badge: "Max 20×", orgName: nil))
+        // The straight apostrophe is trimmed too.
+        XCTAssertEqual(UsageClient.org(from: [["uuid": "x", "name": "Sample's Organization", "capabilities": ["chat"]]])?.name, "Sample")
 
         // No chat org: the first one, named "Claude" if it has no name.
         let first = try XCTUnwrap(UsageClient.org(from: [["uuid": "a"], ["uuid": "b", "name": "B"]]))
