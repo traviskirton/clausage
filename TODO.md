@@ -10,7 +10,7 @@ Open work for Clausage, newest decisions first. Bugs live in [BUGS.md](BUGS.md);
 
 - [x] Release notes for 0.0.13 approved (`release-notes/0.0.13.md`).
 - [x] 0.0.13 (build 13) released 2026-11-24: Mac update live on both feeds, `release-0.0.13` tagged, local `main` fast-forwarded, `0.0.14` started.
-- [ ] Get `mcp/` onto public `main` (comes with the release push; public repo, Travis's call). The MCP launch posts link to `github.com/traviskirton/clausage/tree/main/mcp`, which is 404 until then. The installer is already live at `https://clausage.ai/mcp/install.sh`.
+- [x] `main` + `release-0.0.13` pushed to public `origin` 2026-11-24; `github.com/traviskirton/clausage/tree/main/mcp` is live (the MCP launch gate in clausage-mkt).
 - [x] iPhone 0.0.13 (13) uploaded to App Store Connect 2026-11-24 (first build on the record).
 - [ ] TestFlight / App Review for the iPhone app: decide when to submit (Travis).
 - [ ] Merge `burn/nov9-cleanup` into `0.0.14` (revert its planted `"'s Org"` line first, keep the new test).
