@@ -13,7 +13,7 @@ Open work for Clausage, newest decisions first. Bugs live in [BUGS.md](BUGS.md);
 - [x] `main` + `release-0.0.13` pushed to public `origin` 2026-11-24; `github.com/traviskirton/clausage/tree/main/mcp` is live (the MCP launch gate in clausage-mkt).
 - [x] iPhone 0.0.13 (13) uploaded to App Store Connect 2026-11-24 (first build on the record).
 - [ ] TestFlight / App Review for the iPhone app: decide when to submit (Travis).
-- [ ] Merge `burn/nov9-cleanup` into `0.0.14` (revert its planted `"'s Org"` line first, keep the new test).
+- [x] `burn/nov9-cleanup`'s README, tests and unused-code removal picked onto `0.0.14` (82 Swift + 11 tools tests). Its package bump (Sparkle 2.10.1) was left out.
 
 ## Testing (Travis, on real hardware)
 
