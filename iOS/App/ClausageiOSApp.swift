@@ -2,6 +2,7 @@ import SwiftUI
 import WidgetKit
 import BackgroundTasks
 import UIKit
+import UserNotifications
 
 @main
 struct ClausageiOSApp: App {
@@ -133,12 +134,13 @@ final class PhoneModel: ObservableObject {
         WidgetCenter.shared.reloadAllTimelines()
     }
 
+    /// Signs out and deletes everything Clausage stored on this iPhone (`LocalData.wipe`). The Free plan's "use another
+    /// account" goes through here too, so settings reset there as well.
     func signOut() async {
-        SessionStore.clear()
         await ClaudeWebView.clearCookies()
-        HistoryStore.clear()
-        UsageSource.markSignedOut()
         PhoneNotifier.cancelAll()
+        UNUserNotificationCenter.current().removeAllDeliveredNotifications()
+        LocalData.wipe()
         message = nil
         sync()
         WidgetCenter.shared.reloadAllTimelines()

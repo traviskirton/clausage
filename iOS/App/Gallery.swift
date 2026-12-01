@@ -10,6 +10,10 @@ enum GalleryLauncher {
             SelfTest.run(writingTo: args[i + 1])
             exit(0)
         }
+        if let i = args.firstIndex(of: "--self-test-wipe"), i + 1 < args.count {
+            SelfTest.wipe(writingTo: args[i + 1])
+            exit(0)
+        }
         guard let i = args.firstIndex(of: "--render-gallery"), i + 1 < args.count else { return }
         GalleryRenderer.render(into: args[i + 1])
         exit(0)
@@ -141,6 +145,39 @@ enum SelfTest {
         SharedStore.save(.init(limits: [], updated: Date(), connected: false))
         lines.append("app group round trip: \(SharedStore.load()?.connected == false)")
         if let before { SharedStore.save(before) }
+        try? lines.joined(separator: "\n").write(toFile: path, atomically: true, encoding: .utf8)
+    }
+
+    /// `--self-test-wipe <file>`: fills every place Clausage stores data, runs `LocalData.wipe()` (what Sign Out does) and
+    /// checks nothing is left but the signed-out snapshot. **Destroys this install's data**: simulator only.
+    static func wipe(writingTo path: String) {
+        let d = SharedStore.defaults
+        // Keys from the system's global and argument domains show up in any defaults lookup; only Clausage's count.
+        let baseline = Set(d.dictionaryRepresentation().keys)
+        _ = SessionStore.save(ClaudeSessionRecord(sessionKey: "k", userAgent: "ua", orgID: "org", orgName: "Test"))
+        for key in ["notifyNear", "showPaceTick", "hiddenLimits", "backgroundRefresh", "notifyFired", HistoryRetention.key] {
+            d.set(true, forKey: key)
+        }
+        d.set(13, forKey: HistoryRetention.key)
+        let now = Date()
+        HistoryStore.record(WeeklyWindow(start: now.addingTimeInterval(-86_400), resetsAt: now.addingTimeInterval(6 * 86_400), percent: 40),
+                            at: now, owner: "org")
+        if let dir = HistoryArchive.directory {
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            try? Data("{}".utf8).write(to: dir.appendingPathComponent("weeklyHistory.json"))
+        }
+        let filled = Set(d.dictionaryRepresentation().keys).subtracting(baseline)
+        LocalData.wipe()
+        let left = Set(d.dictionaryRepresentation().keys).subtracting(baseline).sorted()
+        let archiveGone = HistoryArchive.directory.map { !FileManager.default.fileExists(atPath: $0.path) } ?? true
+        let snap = SharedStore.load()
+        let lines = [
+            "filled: \(filled.sorted().joined(separator: ","))",
+            "left: \(left.joined(separator: ","))",
+            "only snapshot left: \(left == [SharedStore.snapshotKey])",
+            "snapshot signed out: \(snap?.connected == false && snap?.limits.isEmpty == true)",
+            "keychain empty: \(SessionStore.load() == nil)",
+            "archive gone: \(archiveGone)"]
         try? lines.joined(separator: "\n").write(toFile: path, atomically: true, encoding: .utf8)
     }
 }

@@ -75,7 +75,7 @@ struct SettingsScreen: View {
                         .confirmationDialog("Sign out of claude.ai?", isPresented: $confirmSignOut, titleVisibility: .visible) {
                             Button("Sign Out", role: .destructive) { Task { await model.signOut(); dismiss() } }
                         } message: {
-                            Text("Clausage stops counting until you sign in again.")
+                            Text("This deletes everything Clausage stored on this iPhone: your usage, history and settings.")
                         }
                 } header: { SectionTitle("Account") }
             }
