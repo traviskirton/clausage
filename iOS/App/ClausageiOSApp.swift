@@ -134,13 +134,13 @@ final class PhoneModel: ObservableObject {
         WidgetCenter.shared.reloadAllTimelines()
     }
 
-    /// Signs out and deletes everything Clausage stored on this iPhone (`LocalData.wipe`). The Free plan's "use another
-    /// account" goes through here too, so settings reset there as well.
-    func signOut() async {
+    /// Signs out (`LocalData.signOut`, settings kept), or with `deleteEverything` removes everything Clausage stored on
+    /// this iPhone (`LocalData.wipe`).
+    func signOut(deleteEverything: Bool = false) async {
         await ClaudeWebView.clearCookies()
         PhoneNotifier.cancelAll()
         UNUserNotificationCenter.current().removeAllDeliveredNotifications()
-        LocalData.wipe()
+        if deleteEverything { LocalData.wipe() } else { LocalData.signOut() }
         message = nil
         sync()
         WidgetCenter.shared.reloadAllTimelines()

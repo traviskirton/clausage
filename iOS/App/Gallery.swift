@@ -148,8 +148,8 @@ enum SelfTest {
         try? lines.joined(separator: "\n").write(toFile: path, atomically: true, encoding: .utf8)
     }
 
-    /// `--self-test-wipe <file>`: fills every place Clausage stores data, runs `LocalData.wipe()` (what Sign Out does) and
-    /// checks nothing is left but the signed-out snapshot. **Destroys this install's data**: simulator only.
+    /// `--self-test-wipe <file>`: fills every place Clausage stores data, checks `LocalData.signOut()` (Sign Out) keeps the
+    /// settings, then that `LocalData.wipe()` (Sign Out and Delete Everything) leaves nothing but the signed-out snapshot. **Destroys this install's data**: simulator only.
     static func wipe(writingTo path: String) {
         let d = SharedStore.defaults
         // Keys from the system's global and argument domains show up in any defaults lookup; only Clausage's count.
@@ -167,12 +167,19 @@ enum SelfTest {
             try? Data("{}".utf8).write(to: dir.appendingPathComponent("weeklyHistory.json"))
         }
         let filled = Set(d.dictionaryRepresentation().keys).subtracting(baseline)
+        LocalData.signOut()
+        let afterSignOut = Set(d.dictionaryRepresentation().keys)
+        let settingsKept = ["notifyNear", "showPaceTick", HistoryRetention.key].allSatisfy(afterSignOut.contains)
+        let signedOutClean = SessionStore.load() == nil && !afterSignOut.contains(HistoryStore.key)
+        _ = SessionStore.save(ClaudeSessionRecord(sessionKey: "k", userAgent: "ua", orgID: "org", orgName: "Test"))
         LocalData.wipe()
         let left = Set(d.dictionaryRepresentation().keys).subtracting(baseline).sorted()
         let archiveGone = HistoryArchive.directory.map { !FileManager.default.fileExists(atPath: $0.path) } ?? true
         let snap = SharedStore.load()
         let lines = [
             "filled: \(filled.sorted().joined(separator: ","))",
+            "sign out keeps settings: \(settingsKept)",
+            "sign out clears session and history: \(signedOutClean)",
             "left: \(left.joined(separator: ","))",
             "only snapshot left: \(left == [SharedStore.snapshotKey])",
             "snapshot signed out: \(snap?.connected == false && snap?.limits.isEmpty == true)",

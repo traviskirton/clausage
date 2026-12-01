@@ -74,8 +74,11 @@ struct SettingsScreen: View {
                         .foregroundStyle(Color("CriticalText"))
                         .confirmationDialog("Sign out of claude.ai?", isPresented: $confirmSignOut, titleVisibility: .visible) {
                             Button("Sign Out", role: .destructive) { Task { await model.signOut(); dismiss() } }
+                            Button("Sign Out and Delete Everything", role: .destructive) {
+                                Task { await model.signOut(deleteEverything: true); dismiss() }
+                            }
                         } message: {
-                            Text("This deletes everything Clausage stored on this iPhone: your usage, history and settings.")
+                            Text("Signing out removes your session, usage and history, and keeps your settings. Delete Everything removes your settings too.")
                         }
                 } header: { SectionTitle("Account") }
             }

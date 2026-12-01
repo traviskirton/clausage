@@ -1,13 +1,21 @@
 import Foundation
 
-/// Everything Clausage keeps on this iPhone, and the one place that deletes it: Settings → Sign Out. The App Store
-/// review notes and clausage.ai/privacy say Sign Out deletes everything, so anything new the app stores must live in
-/// one of these places (or be added here):
+/// Everything Clausage keeps on this iPhone, and what Settings → Sign Out removes. Sign Out keeps the settings;
+/// Sign Out and Delete Everything (`wipe`) removes all of it. The App Store review notes and clausage.ai/privacy promise
+/// that, so anything new the app stores must live in one of these places (or be added here):
 /// - the claude.ai login in the shared Keychain group (`SessionStore`);
 /// - every App Group default: cached usage, weekly history, settings, notification and refresh state, sample mode;
 /// - archived weeks in the App Group container (`History/`).
 /// The claude.ai cookies live in the sign-in web view's data store, which `ClaudeWebView.clearCookies()` empties.
 enum LocalData {
+    /// Sign Out: the session, cached usage and weekly history go; settings stay for the next sign-in.
+    static func signOut() {
+        SessionStore.clear()
+        HistoryStore.clear()
+        UsageSource.markSignedOut()
+    }
+
+    /// Sign Out and Delete Everything.
     static func wipe() {
         SessionStore.clear()
         HistoryStore.clear()
