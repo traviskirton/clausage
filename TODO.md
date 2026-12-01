@@ -13,7 +13,7 @@ Open work for Clausage, newest decisions first. Bugs live in [BUGS.md](BUGS.md);
 - [x] `main` + `release-0.0.13` pushed to public `origin` 2026-11-24; `github.com/traviskirton/clausage/tree/main/mcp` is live (the MCP launch gate in clausage-mkt).
 - [x] iPhone 0.0.13 (13) uploaded to App Store Connect 2026-11-24 (first build on the record).
 - [x] iPhone 1.0 (13) uploaded to App Store Connect 2026-12-01 (`IPHONE_VERSION` pinned to 1.0). Sign Out now deletes everything (`d94a259`); the iPad compatibility check passed.
-- [ ] Deploy the site (`68980f0`: /privacy and /support say Sign Out deletes everything). Needed before App Review reads /privacy.
+- [x] Site deployed 2026-12-01: /privacy and /support say Sign Out deletes everything.
 - [ ] App Store launch: the remaining steps are in `~/Dev/clausage-mkt/appstore/launch-checklist.md` (device test, review video, App Store Connect sign-offs, screenshots v2, then submit).
 - [x] `burn/nov9-cleanup`'s README, tests and unused-code removal picked onto `0.0.14` (82 Swift + 11 tools tests). Its package bump (Sparkle 2.10.1) was left out.
 
