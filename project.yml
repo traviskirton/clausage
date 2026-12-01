@@ -19,9 +19,10 @@ settings:
     DEVELOPMENT_TEAM: G3GED29J33
     CODE_SIGN_STYLE: Automatic
     MARKETING_VERSION: "0.0.14"
-    # iPhone app and its widgets. Follows the Mac for now; set it to the App Store Connect version (1.0) only for the
-    # build submitted to App Review. Its own name, so release.sh's MARKETING_VERSION bump never touches it.
-    IPHONE_VERSION: $(MARKETING_VERSION)
+    # iPhone app and its widgets: the App Store version, separate from the Mac's 0.0.x (release.sh's MARKETING_VERSION
+    # bump never touches it). 1.0 since 2026-12-01, for the first App Review submission; raise it (1.0.1, 1.1…) for
+    # each later App Store release. The build number stays shared (CURRENT_PROJECT_VERSION).
+    IPHONE_VERSION: "1.0"
     CURRENT_PROJECT_VERSION: "13"
     ENABLE_HARDENED_RUNTIME: YES
     # Xcode's "recommended settings" (adopted here because the .xcodeproj is generated)
