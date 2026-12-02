@@ -23,7 +23,7 @@ settings:
     # bump never touches it). 1.0 since 2026-12-01, for the first App Review submission; raise it (1.0.1, 1.1…) for
     # each later App Store release. The build number stays shared (CURRENT_PROJECT_VERSION).
     IPHONE_VERSION: "1.0"
-    CURRENT_PROJECT_VERSION: "14"
+    CURRENT_PROJECT_VERSION: "15"
     ENABLE_HARDENED_RUNTIME: YES
     # Xcode's "recommended settings" (adopted here because the .xcodeproj is generated)
     DEAD_CODE_STRIPPING: YES
