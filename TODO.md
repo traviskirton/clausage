@@ -12,7 +12,7 @@ Open work for Clausage, newest decisions first. Bugs live in [BUGS.md](BUGS.md);
 - [x] 0.0.13 (build 13) released 2026-11-24: Mac update live on both feeds, `release-0.0.13` tagged, local `main` fast-forwarded, `0.0.14` started.
 - [x] `main` + `release-0.0.13` pushed to public `origin` 2026-11-24; `github.com/traviskirton/clausage/tree/main/mcp` is live (the MCP launch gate in clausage-mkt).
 - [x] iPhone 0.0.13 (13) uploaded to App Store Connect 2026-11-24 (first build on the record).
-- [x] iPhone 1.0 (13) uploaded to App Store Connect 2026-12-01 (`IPHONE_VERSION` pinned to 1.0). Sign Out now deletes everything (`d94a259`); the iPad compatibility check passed.
+- [x] iPhone **1.0 (17)** uploaded 2026-12-02 after Travis's device test: the build to submit (13 and 14 are superseded). Fixes since 13: Sign Out keeps history and settings, with Delete Everything as a second option; sample mode no longer wipes real history; Pace tick redraws right away; only notification switches ask for permission.
 - [x] Site deployed 2026-12-01: /privacy and /support say Sign Out deletes everything.
 - [ ] App Store launch: the remaining steps are in `~/Dev/clausage-mkt/appstore/launch-checklist.md` (device test, review video, App Store Connect sign-offs, screenshots v2, then submit).
 - [x] `burn/nov9-cleanup`'s README, tests and unused-code removal picked onto `0.0.14` (82 Swift + 11 tools tests). Its package bump (Sparkle 2.10.1) was left out.
