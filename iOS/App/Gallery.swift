@@ -149,7 +149,7 @@ enum SelfTest {
     }
 
     /// `--self-test-wipe <file>`: fills every place Clausage stores data, checks `LocalData.signOut()` (Sign Out) keeps the
-    /// settings, then that `LocalData.wipe()` (Sign Out and Delete Everything) leaves nothing but the signed-out snapshot. **Destroys this install's data**: simulator only.
+    /// history and settings, then that `LocalData.wipe()` (Sign Out and Delete Everything) leaves nothing but the signed-out snapshot. **Destroys this install's data**: simulator only.
     static func wipe(writingTo path: String) {
         let d = SharedStore.defaults
         // Keys from the system's global and argument domains show up in any defaults lookup; only Clausage's count.
@@ -170,7 +170,9 @@ enum SelfTest {
         LocalData.signOut()
         let afterSignOut = Set(d.dictionaryRepresentation().keys)
         let settingsKept = ["notifyNear", "showPaceTick", HistoryRetention.key].allSatisfy(afterSignOut.contains)
-        let signedOutClean = SessionStore.load() == nil && !afterSignOut.contains(HistoryStore.key)
+        let historyKept = afterSignOut.contains(HistoryStore.key)
+            && (HistoryArchive.directory.map { FileManager.default.fileExists(atPath: $0.path) } ?? false)
+        let signedOutClean = SessionStore.load() == nil
         _ = SessionStore.save(ClaudeSessionRecord(sessionKey: "k", userAgent: "ua", orgID: "org", orgName: "Test"))
         LocalData.wipe()
         let left = Set(d.dictionaryRepresentation().keys).subtracting(baseline).sorted()
@@ -179,7 +181,8 @@ enum SelfTest {
         let lines = [
             "filled: \(filled.sorted().joined(separator: ","))",
             "sign out keeps settings: \(settingsKept)",
-            "sign out clears session and history: \(signedOutClean)",
+            "sign out keeps history: \(historyKept)",
+            "sign out clears session: \(signedOutClean)",
             "left: \(left.joined(separator: ","))",
             "only snapshot left: \(left == [SharedStore.snapshotKey])",
             "snapshot signed out: \(snap?.connected == false && snap?.limits.isEmpty == true)",

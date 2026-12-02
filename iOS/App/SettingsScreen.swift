@@ -78,7 +78,7 @@ struct SettingsScreen: View {
                                 Task { await model.signOut(deleteEverything: true); dismiss() }
                             }
                         } message: {
-                            Text("Signing out removes your session, usage and history, and keeps your settings. Delete Everything removes your settings too.")
+                            Text("Signing out keeps your history and settings on this iPhone. Delete Everything removes them too.")
                         }
                 } header: { SectionTitle("Account") }
             }
@@ -131,7 +131,7 @@ struct SettingsScreen: View {
             } header: {
                 SectionTitle("History")
             } footer: {
-                Text("Hourly All models readings. They stay on this iPhone, and signing out deletes them.")
+                Text("Hourly All models readings. They stay on this iPhone; Sign Out and Delete Everything removes them.")
             }
 
             Section {
