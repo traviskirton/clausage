@@ -14,6 +14,10 @@ enum GalleryLauncher {
             SelfTest.wipe(writingTo: args[i + 1])
             exit(0)
         }
+        if let i = args.firstIndex(of: "--self-test-sample"), i + 1 < args.count {
+            SelfTest.sampleRoundTrip(writingTo: args[i + 1])
+            exit(0)
+        }
         guard let i = args.firstIndex(of: "--render-gallery"), i + 1 < args.count else { return }
         GalleryRenderer.render(into: args[i + 1])
         exit(0)
@@ -145,6 +149,34 @@ enum SelfTest {
         SharedStore.save(.init(limits: [], updated: Date(), connected: false))
         lines.append("app group round trip: \(SharedStore.load()?.connected == false)")
         if let before { SharedStore.save(before) }
+        try? lines.joined(separator: "\n").write(toFile: path, atomically: true, encoding: .utf8)
+    }
+
+    /// `--self-test-sample <file>`: real history survives trying sample mode (start, switch scenario, exit), and the archive
+    /// isn't touched. Overwrites this install's history: simulator only.
+    static func sampleRoundTrip(writingTo path: String) {
+        let d = SharedStore.defaults
+        let now = Date()
+        HistoryStore.clear()
+        HistoryStore.record(WeeklyWindow(start: now.addingTimeInterval(-86_400), resetsAt: now.addingTimeInterval(6 * 86_400), percent: 42),
+                            at: now, owner: "real-org")
+        let archive = HistoryArchive.directory?.appendingPathComponent("weeklyHistory.json")
+        if let a = archive {
+            try? FileManager.default.createDirectory(at: a.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? Data("{\"weeks\":[]}".utf8).write(to: a)
+        }
+        let before = d.data(forKey: HistoryStore.key)
+        SampleMode.start()
+        let duringIsSample = HistoryStore.load().owner != "real-org"
+        SampleMode.start(SampleData.proCalm.id)   // switch scenario
+        SampleMode.stop()
+        let after = d.data(forKey: HistoryStore.key)
+        let lines = [
+            "real history before: \(before != nil)",
+            "sample history while on: \(duringIsSample)",
+            "real history restored: \(before == after)",
+            "stash gone: \(d.object(forKey: SampleMode.stashKey) == nil)",
+            "archive untouched: \(archive.map { FileManager.default.fileExists(atPath: $0.path) } ?? false)"]
         try? lines.joined(separator: "\n").write(toFile: path, atomically: true, encoding: .utf8)
     }
 

@@ -8,21 +8,41 @@ enum SampleMode {
     static var isOn: Bool { scenarioID != nil }
 
     /// Starts sample mode, or switches scenario: writes the scenario's snapshot and a week of running-total history.
-    static func start(_ id: String = SampleData.maxMixed.id) { write(id) }
+    /// The real history is set aside first (`stashKey`) and comes back on `stop()`, so trying the sample never costs the
+    /// user their readings. The archive (`History/`) is never touched.
+    static func start(_ id: String = SampleData.maxMixed.id) {
+        if !isOn { stashRealHistory() }
+        write(id)
+    }
 
     /// Rebuilds the current scenario around now (pull to refresh, background refresh, the widget's ↻).
     static func refresh() { if let id = scenarioID { write(id) } }
 
-    /// Back to signed out. The sample history goes with it.
+    /// Back to signed out, with the real history put back.
     static func stop() {
-        HistoryStore.clear()
+        restoreRealHistory()
         UsageSource.markSignedOut()
+    }
+
+    /// Where the real `weeklyHistory` waits while sample mode borrows that key.
+    static let stashKey = "weeklyHistory.beforeSample"
+
+    private static func stashRealHistory() {
+        let d = SharedStore.defaults
+        if let real = d.data(forKey: HistoryStore.key) { d.set(real, forKey: stashKey) } else { d.removeObject(forKey: stashKey) }
+    }
+
+    private static func restoreRealHistory() {
+        let d = SharedStore.defaults
+        if let real = d.data(forKey: stashKey) { d.set(real, forKey: HistoryStore.key) } else { d.removeObject(forKey: HistoryStore.key) }
+        d.removeObject(forKey: stashKey)
     }
 
     private static func write(_ id: String) {
         guard let s = SampleData.scenario(id) else { return }
         let snap = SampleData.snapshot(s, now: Date())
         SharedStore.save(snap)
-        if snap.weekly != nil { HistoryStore.save(UsageFixtures.history(for: snap)) } else { HistoryStore.clear() }
+        if snap.weekly != nil { HistoryStore.save(UsageFixtures.history(for: snap)) }
+        else { SharedStore.defaults.removeObject(forKey: HistoryStore.key) }
     }
 }
