@@ -87,10 +87,10 @@ struct SettingsScreen: View {
                 // Free: nothing to alert on. Disabled (not just faded); saved choices are kept for later.
                 // Runout forecast is last, so the example below sits right under it.
                 Group {
-                    toggle("Getting full", "When a limit reaches 85%", $near) { PhonePrefs.notifyNear = $0 }
-                    toggle("Last bites", "When a limit reaches 95%", $critical) { PhonePrefs.notifyCritical = $0 }
-                    toggle("Seconds are served", "When a limit resets", $resets) { PhonePrefs.notifyResets = $0 }
-                    toggle("Runout forecast", "Only if you’ll run out before it resets", $runout) { PhonePrefs.notifyRunout = $0 }
+                    toggle("Getting full", "When a limit reaches 85%", $near, notification: true) { PhonePrefs.notifyNear = $0 }
+                    toggle("Last bites", "When a limit reaches 95%", $critical, notification: true) { PhonePrefs.notifyCritical = $0 }
+                    toggle("Seconds are served", "When a limit resets", $resets, notification: true) { PhonePrefs.notifyResets = $0 }
+                    toggle("Runout forecast", "Only if you’ll run out before it resets", $runout, notification: true) { PhonePrefs.notifyRunout = $0 }
                 }
                 .disabled(free)
                 .opacity(free ? 0.45 : 1)
@@ -118,6 +118,7 @@ struct SettingsScreen: View {
                 .listRowBackground(Color("Cell"))
                 toggle("Pace tick", "Shows if you’re ahead of an even pace", $paceTick) {
                     DisplayPrefs.showPaceTick = $0
+                    model.objectWillChange.send()   // the Usage screen reads it when it redraws
                     WidgetCenter.shared.reloadAllTimelines()
                 }
             } header: { SectionTitle("Limits") }
@@ -201,7 +202,9 @@ struct SettingsScreen: View {
         }
     }
 
-    private func toggle(_ title: String, _ detail: String?, _ value: Binding<Bool>, _ apply: @escaping (Bool) -> Void) -> some View {
+    /// `notification`: a notification switch, so turning it on asks for notification permission. Other switches don't.
+    private func toggle(_ title: String, _ detail: String?, _ value: Binding<Bool>, notification: Bool = false,
+                        _ apply: @escaping (Bool) -> Void) -> some View {
         Toggle(isOn: value) {
             VStack(alignment: .leading, spacing: 3) {
                 Text(title).font(.system(size: 17)).foregroundStyle(Color("Ink"))
@@ -210,7 +213,7 @@ struct SettingsScreen: View {
         }
         .onChange(of: value.wrappedValue) { _, on in
             apply(on)
-            if on { Task { await PhoneNotifier.requestAuthorization(); await checkPermission() } }
+            if on && notification { Task { await PhoneNotifier.requestAuthorization(); await checkPermission() } }
         }
         .listRowBackground(Color("Cell"))
     }
