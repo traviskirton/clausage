@@ -23,6 +23,7 @@ Restart Claude Code (or reload the VS Code window). Needs `python3` and Claude C
 | `get_history` | past weeks from the Clausage app's saved readings: final % (or so far), peak, % used each day, newest first |
 | `check_job` | `go` / `caution` / `wait` / `stop` for a job of a given size (`small`, `medium`, `large`, `overnight`, or a % of a session), counting other registered work that's running. With `resumable: true` (work that can pause at the limit and continue after the reset), it says whether the job can make progress now, where to pause, how much of it this session covers, and roughly when it'll finish |
 | `register_work` / `update_work` / `finish_work` | tell clausage about work you're doing or planning, check in, and mark it done, so every agent can see what's committed |
+| `report_bug` | when clausage itself misbehaves: drafts a GitHub issue for this project with diagnostics that are safe to post, plus a duplicate search, a `gh` command and a pre-filled link. The agent shows you the draft and files it only with your OK |
 | `list_work` | all registered work across projects: running, quiet (no check-in for 45 min), planned, alarms, and the session % committed |
 
 ## Work registry and alarms
@@ -47,6 +48,10 @@ When a source is passed over, the reason goes to `~/.clausage-mcp/sources.log` (
 
 `get_history` needs the Clausage Mac app: it reads the hourly weekly readings the app saves to `~/.clausage-mcp/app-history.json` (the last two weeks, more if Settings → Keep history is longer).
 
+## Reporting bugs
+
+If clausage fails, hangs or gives wrong numbers, your agent should report it rather than work around it. It calls `report_bug`, shows you the draft, and with your OK files it at [github.com/traviskirton/clausage/issues](https://github.com/traviskirton/clausage/issues), with `gh` or a pre-filled link. Issues are public. `python3 ~/.clausage-mcp/server.py --diagnose` prints the diagnostics the report includes: versions, file ages, which usage sources worked and why not. It never includes tokens, usage numbers, emails, project names or your paths.
+
 ## Privacy
 
 Your login token is read on your machine and sent only to `api.anthropic.com`. It is never written to disk, logged or shown to Claude; the cache holds percentages only (file mode 600). The server never refreshes your login, so it can't sign Claude Code out. The usage endpoint is undocumented and may change; if it does, the other sources take over.
@@ -65,6 +70,6 @@ Every `check_job` call appends one line to `~/.clausage-mcp/jobs.jsonl` (mode 60
 python3 -m unittest discover -s tests -v
 ```
 
-60 tests, no network beyond localhost, no real credentials: parsing for each source (both API response shapes), HTTP failures (401/429/500/timeout/garbage) falling through, credential edge cases, a token-leak check on every failure path, the stdio protocol, the verdict table, and the installer in a fake HOME.
+66 tests, no network beyond localhost, no real credentials: parsing for each source (both API response shapes), HTTP failures (401/429/500/timeout/garbage) falling through, credential edge cases, a token-leak check on every failure path, the stdio protocol, the verdict table, and the installer in a fake HOME.
 
 Not supported yet: a custom `CLAUDE_CONFIG_DIR` on macOS (Claude Code uses a different Keychain item name for it).

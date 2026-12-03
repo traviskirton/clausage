@@ -1,7 +1,7 @@
 """clausage MCP tests: stdlib unittest, no network beyond localhost, no real credentials.
 Run: python3 -m unittest discover -s tests -v   (from mcp/)
 """
-import http.server, io, json, os, shutil, subprocess, sys, tempfile, threading, time, unittest
+import http.server, io, json, os, urllib.parse, shutil, subprocess, sys, tempfile, threading, time, unittest
 from contextlib import redirect_stderr, redirect_stdout
 from datetime import datetime, timezone
 
@@ -480,7 +480,7 @@ class TestProtocol(Base):
         self.assertEqual(len(r), 5)  # notification gets no reply; parse error does
         self.assertIn("check_job", r[0]["result"]["instructions"])
         self.assertEqual(r[1]["error"]["code"], -32700)
-        self.assertEqual({t["name"] for t in r[2]["result"]["tools"]}, {"get_usage", "check_job", "get_history", "register_work", "update_work", "finish_work", "list_work"})
+        self.assertEqual({t["name"] for t in r[2]["result"]["tools"]}, {"get_usage", "check_job", "get_history", "register_work", "update_work", "finish_work", "list_work", "report_bug"})
         body = json.loads(r[3]["result"]["content"][0]["text"])
         self.assertEqual(body["source"], "oauth"); self.assertEqual(body["verdict"], "go")
         self.assertEqual(r[4]["error"]["code"], -32601)
@@ -509,7 +509,7 @@ class TestProtocol(Base):
 
     def test_instructions_point_scripts_at_json(self):
         self.assertIn("server.py --json", server.INSTRUCTIONS)
-        self.assertIn("instead of working around it", server.INSTRUCTIONS)
+        self.assertIn("don't work around it", server.INSTRUCTIONS)
 
 
 class TestWork(Base):
@@ -691,6 +691,53 @@ class TestResumable(Base):
     def test_logged_as_resumable(self):
         server.check_job({"size": "small", "resumable": True})
         self.assertTrue(json.loads(open(server.JOBS_LOG).read().splitlines()[-1])["resumable"])
+
+
+class TestReportBug(Base):
+    def test_diagnose_is_safe_to_post(self):
+        self.write_app()
+        server.register_work({"title": "secret project codename", "project_dir": "/Users/someone/Dev/secret"})
+        d = json.dumps(server.diagnose())
+        self.assertIn('"clausage": "%s"' % server.VERSION, d)
+        for bad in (SENTINEL, "secret", "93", os.path.expanduser("~")):  # token, work titles, usage %, home path
+            self.assertNotIn(bad, d)
+        self.assertIn('"work entries": 1', d)
+
+    def test_scrub(self):
+        home = os.path.expanduser("~")
+        self.assertEqual(server._scrub(f"{home}/Dev/x a@b.co Bearer abc sk-ant-xyz"), "~/Dev/x <email> <redacted> <redacted>")
+
+    def test_report_bug_drafts_without_filing(self):
+        self.write_app()
+        r = server.report_bug({"title": "get_history empty after update", "what_happened": "history was [] at "
+                               + os.path.expanduser("~") + "/x", "error_text": "No usage history"})
+        self.assertNotIn("error", r)
+        self.assertIn("### What happened", r["body"]); self.assertIn("~/x", r["body"])
+        self.assertIn(server.AGENT_MARK, r["body"]); self.assertIn("--diagnose", r["body"])
+        self.assertTrue(r["step_2_or_open_link"].startswith(f"https://github.com/{server.REPO}/issues/new?template=agent-report.md&title=get_history%20empty"))
+        self.assertIn(f"gh issue create -R {server.REPO}", r["step_2_file_with_gh"])
+        self.assertIn("is%3Aissue", r["step_1_check_duplicates"])
+        self.assertIn("only with their OK", r["instructions"])
+        self.assertEqual(open(os.path.join(server.HOME, "bug-report.md")).read(), r["body"])
+        self.assertIn("required", server.report_bug({"title": "x"})["error"])
+
+    def test_long_body_is_cut_in_link_only(self):
+        r = server.report_bug({"title": "x", "what_happened": "y" * 9000})
+        self.assertIn("y" * 9000, r["body"])
+        self.assertLess(len(urllib.parse.unquote(r["step_2_or_open_link"])), 6500)
+
+    def test_tool_listed_and_instructions(self):
+        self.assertIn("report_bug", {t["name"] for t in server.TOOLS})
+        self.assertIn("call report_bug", server.INSTRUCTIONS)
+
+    def test_diagnose_cli(self):
+        env = {**os.environ, "CLAUSAGE_HOME": server.HOME, "CLAUSAGE_APP_FILE": server.APP_FILE,
+               "CLAUSAGE_APP_HISTORY_FILE": server.APP_HISTORY_FILE, "CLAUSAGE_API_BASE": server.API_BASE,
+               "CLAUSAGE_CREDENTIALS_FILE": self.creds}
+        p = subprocess.run([sys.executable, os.path.join(ROOT, "server.py"), "--diagnose"], capture_output=True,
+                           text=True, env=env, timeout=30)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(json.loads(p.stdout)["clausage"], server.VERSION)
 
 
 class TestInstaller(unittest.TestCase):

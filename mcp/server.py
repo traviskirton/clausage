@@ -12,11 +12,13 @@ History (get_history) comes from the Clausage app's hourly weekly readings: ~/.c
 `python3 server.py --check` prints the source used and the percentages, for people.
 `python3 server.py --json` prints exactly what get_usage returns, as JSON (exit 1 if no source worked). It's the
 supported way for scripts and background jobs to read usage: don't import this file or set CLAUSAGE_* overrides.
+`python3 server.py --diagnose` prints diagnostics that are safe to paste into a public bug report (report_bug uses it).
 """
-import json, os, re, subprocess, sys, time, urllib.error, urllib.request, uuid
+import json, os, platform, re, subprocess, sys, time, urllib.error, urllib.parse, urllib.request, uuid
 from datetime import datetime
 
-VERSION = "0.3.0"
+VERSION = "0.4.0"
+REPO = "traviskirton/clausage"  # where bugs go: report_bug drafts an issue here
 HOME = os.path.expanduser(os.environ.get("CLAUSAGE_HOME", "~/.clausage-mcp"))
 STATUSLINE_CACHE = os.path.expanduser(os.environ.get("CLAUSAGE_CACHE", os.path.join(HOME, "usage-latest.json")))
 OAUTH_CACHE = os.path.join(HOME, "oauth-cache.json")
@@ -779,6 +781,100 @@ def alarm_tick():
     return fired
 
 
+# ---------- bug reports ----------
+#
+# Anyone's agent can report a clausage problem to the project's GitHub issues. clausage only drafts: the agent shows
+# the user, and the user files it (the issue is public, under their own GitHub account). The diagnostics are built to
+# be safe to post: versions, ages, which sources worked and why not; never tokens, usage numbers, emails, project
+# names or the user's paths.
+
+AGENT_MARK = "Drafted by an AI agent with clausage report_bug."
+APP_INFO = "/Applications/Clausage.app/Contents/Info.plist"
+
+
+def _scrub(text):
+    home = os.path.expanduser("~")
+    text = str(text).replace(home, "~")
+    user = os.path.basename(home)
+    if len(user) > 2:
+        text = re.sub(rf"\b{re.escape(user)}\b", "<user>", text)
+    text = re.sub(r"[\w.+-]+@[\w-]+\.[\w.]+", "<email>", text)
+    return re.sub(r"(sk-ant-[\w-]+|Bearer\s+\S+|sessionKey=\S+)", "<redacted>", text)
+
+
+def _age(path):
+    try:
+        return _dur(time.time() - os.path.getmtime(path)) + " old"
+    except OSError:
+        return "missing"
+
+
+def diagnose():
+    """A report that's safe to paste into a public issue."""
+    d = {"clausage": VERSION, "python": platform.python_version(), "macos": platform.mac_ver()[0] or platform.platform()}
+    try:
+        r = subprocess.run(["/usr/bin/defaults", "read", APP_INFO, "CFBundleShortVersionString"],
+                           capture_output=True, text=True, timeout=5)
+        d["app"] = r.stdout.strip() or "not installed"
+    except Exception:
+        d["app"] = "unknown"
+    app = {"usage file": _age(APP_FILE), "history file": _age(APP_HISTORY_FILE)}
+    try:
+        with open(APP_FILE) as f:
+            a = json.load(f)
+        app.update(signed_in=bool(a.get("connected")) and not a.get("cleared"), sample_mode=bool(a.get("sample")),
+                   refresh_minutes=a.get("refreshMinutes"), limits=[l.get("kind") for l in a.get("limits") or []])
+    except Exception:
+        pass
+    d["app files"] = app
+    snap = snapshot()
+    if "error" in snap:
+        d["usage"] = {"error": snap["error"], "sources": snap.get("sources")}
+    else:
+        d["usage"] = {"source": snap["source"], "age_seconds": snap["age_seconds"], "limits": sorted(snap["limits"]),
+                      "skipped_sources": snap.get("skipped_sources")}
+    try:
+        d["recent source failures"] = open(SOURCES_LOG).read().splitlines()[-8:]
+    except OSError:
+        d["recent source failures"] = []
+    d["statusline cache"] = _age(STATUSLINE_CACHE)   # only written when the optional shim is switched on
+    d["alarms"] = "on" if alarms_enabled() else "off"
+    d["work entries"] = len([w for w in _work_all() if not w.get("finished")])
+    return json.loads(_scrub(json.dumps(d)))
+
+
+def report_bug(args):
+    title = str(args.get("title") or "").strip()
+    what = str(args.get("what_happened") or "").strip()
+    if not title or not what:
+        return {"error": "title and what_happened are required."}
+    sections = [("What happened", what), ("Steps or command", args.get("steps")),
+                ("Expected", args.get("expected")), ("Error text", args.get("error_text"))]
+    body = "\n\n".join(f"### {h}\n\n{_scrub(v).strip()}" for h, v in sections if v)
+    body += ("\n\n### Diagnostics (`clausage --diagnose`)\n\n```json\n" + json.dumps(diagnose(), indent=1)
+             + "\n```\n\n" + AGENT_MARK + "\n")
+    title = _scrub(title)[:120]
+    os.makedirs(HOME, exist_ok=True)
+    draft = os.path.join(HOME, "bug-report.md")
+    with open(draft, "w") as f:
+        f.write(body)
+    q = urllib.parse.quote
+    words = " ".join(re.findall(r"[A-Za-z0-9_]{4,}", title)[:5])
+    url_body = body if len(body) < 6000 else body[:6000] + "\n\n(cut to fit a link: paste the rest from the draft file)"
+    return {
+        "title": title, "body": body, "draft_file": _scrub(draft),
+        "step_1_check_duplicates": f"https://github.com/{REPO}/issues?q=" + q(f"is:issue {words}"),
+        "step_2_file_with_gh": f"gh issue create -R {REPO} --title {json.dumps(title)} --body-file {_scrub(draft)}",
+        "step_2_or_open_link": (f"https://github.com/{REPO}/issues/new?template=agent-report.md&title={q(title)}"
+                                f"&body={q(url_body)}"),
+        "instructions": ("Show the user this title and body, and the duplicate search. File it only with their OK: "
+                         "the issue is public, under their GitHub account. Use step_2_file_with_gh if `gh` is signed "
+                         "in, otherwise give them step_2_or_open_link. If an open issue already matches, add a "
+                         "comment there instead (gh issue comment <n> -R " + REPO + " --body-file <draft>). Then tell "
+                         "them the issue link, and don't work around the problem in their code meanwhile."),
+    }
+
+
 TOOLS = [
     {"name": "get_usage",
      "description": "Current Claude plan usage: 5-hour session, weekly, and per-model weekly limits: percent used/left, reset time, even-pace mark, projected runout. Call before planning long work.",
@@ -816,6 +912,14 @@ TOOLS = [
      "description": "Mark registered work done or abandoned. Its alarm, if any, won't fire again.",
      "inputSchema": {"type": "object", "required": ["id"], "properties": {
          "id": {"type": "string"}, "outcome": {"type": "string", "enum": ["done", "abandoned"]}, "note": {"type": "string"}}}},
+    {"name": "report_bug",
+     "description": f"When clausage itself fails, hangs or returns something wrong, draft a bug report for its GitHub project ({REPO}). Returns the title and body with safe diagnostics (no tokens, usage numbers, emails or paths), a duplicate search link, a gh command and a pre-filled issue link. Show the user the draft and file only with their OK; the issue is public.",
+     "inputSchema": {"type": "object", "required": ["title", "what_happened"], "properties": {
+         "title": {"type": "string", "description": "Short summary of the problem."},
+         "what_happened": {"type": "string", "description": "What you did, what clausage did, when. No private details."},
+         "steps": {"type": "string", "description": "The tool call or command, if it reproduces."},
+         "expected": {"type": "string"},
+         "error_text": {"type": "string", "description": "The exact error clausage returned."}}}},
     {"name": "list_work",
      "description": "All registered work across projects: running (with last check-in), quiet, planned, alarms, and the session % committed by running work.",
      "inputSchema": {"type": "object", "properties": {}}},
@@ -830,8 +934,9 @@ INSTRUCTIONS = ("clausage reports the user's Claude plan limits (5-hour session 
                 "Scripts and background jobs (launchd, cron, loops, headless claude -p) read usage by running "
                 "`python3 ~/.clausage-mcp/server.py --json`, which prints what get_usage returns. Don't import "
                 "server.py, set its CLAUSAGE_* overrides, skip its sources, or call Anthropic's usage endpoint "
-                "yourself. If clausage fails, hangs or returns something odd, tell the user what happened (what, "
-                "when, the error) instead of working around it; it gets fixed in clausage. "
+                "yourself. If clausage fails, hangs or returns something wrong, don't work around it: call report_bug, "
+                "show the user the draft, and with their OK file it on GitHub (gh, or the link it returns); it gets "
+                "fixed in clausage. "
                 "Register work that will run a while (register_work; check in with update_work; finish_work at the "
                 "end) so other agents see it, and call list_work to see what else is running. Work runs in parallel: "
                 "nothing waits in line. To carry on after a usage reset or while the user is away, give the entry an "
@@ -852,7 +957,8 @@ def handle(msg):
         name, args = p.get("name"), p.get("arguments") or {}
         tools = {"get_usage": lambda: snapshot(), "check_job": lambda: check_job(args), "get_history": lambda: history(args),
                  "register_work": lambda: register_work(args), "update_work": lambda: update_work(args),
-                 "finish_work": lambda: finish_work(args), "list_work": lambda: list_work(args)}
+                 "finish_work": lambda: finish_work(args), "list_work": lambda: list_work(args),
+                 "report_bug": lambda: report_bug(args)}
         res = tools[name]() if name in tools else {"error": f"unknown tool {name}"}
         return {"content": [{"type": "text", "text": json.dumps(res, indent=1)}], "isError": "error" in res}
     if m == "ping":
@@ -902,6 +1008,9 @@ if __name__ == "__main__":
         sys.exit(_cli_work(sys.argv[2:]))
     if len(sys.argv) > 1 and sys.argv[1] == "alarm-tick":
         alarm_tick()
+        sys.exit(0)
+    if "--diagnose" in sys.argv:
+        print(json.dumps(diagnose(), indent=1))
         sys.exit(0)
     if "--json" in sys.argv:
         s = snapshot()
