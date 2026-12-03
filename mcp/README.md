@@ -21,7 +21,17 @@ Restart Claude Code (or reload the VS Code window). Needs `python3` and Claude C
 |---|---|
 | `get_usage` | % used and left, reset time, even-pace mark, projected runout, per limit |
 | `get_history` | past weeks from the Clausage app's saved readings: final % (or so far), peak, % used each day, newest first |
-| `check_job` | `go` / `caution` / `wait` / `stop` for a job of a given size (`small`, `medium`, `large`, `overnight`, or a % of a session) |
+| `check_job` | `go` / `caution` / `wait` / `stop` for a job of a given size (`small`, `medium`, `large`, `overnight`, or a % of a session), counting other registered work that's running |
+| `register_work` / `update_work` / `finish_work` | tell clausage about work you're doing or planning, check in, and mark it done, so every agent can see what's committed |
+| `list_work` | all registered work across projects: running, quiet (no check-in for 45 min), planned, alarms, and the session % committed |
+
+## Work registry and alarms
+
+clausage doesn't run or schedule anyone's work: agents work in parallel and decide for themselves. The registry only lets them see each other: what's running, in which project, roughly how big, and what's planned.
+
+The one thing clausage runs is an **alarm**, and only if you switch alarms on (`sh install.sh --alarms`, or `curl -fsSL https://clausage.ai/mcp/install.sh | sh -s -- --alarms`). An entry can carry `alarm_at` (`reset`, `HH:MM` or an ISO time) and `alarm_command`. When the time comes, if the work isn't finished and nothing has checked in for 45 minutes, a launchd job runs that command in the project (with `CLAUSAGE_WORK_ID` set). That's how an agent carries on after a usage reset or overnight, for example with `claude -p "continue from PROGRESS.md …"`. If you're still at the limit, it waits for the reset. `alarm_repeat` fires it at every reset until the work is finished, for up to a week. Logs go to `~/.clausage-mcp/work/logs/`. `--no-alarms` switches them off.
+
+Scripts can use the same tools from the shell: `python3 ~/.clausage-mcp/server.py work register title="nightly import" size=small`, then `work update id=…`, `work finish id=…`, `work list`.
 
 The server tells Claude to call `check_job` before big work (subagents, workflows, `/loop`, overnight runs), so you don't need to ask.
 
@@ -55,6 +65,6 @@ Every `check_job` call appends one line to `~/.clausage-mcp/jobs.jsonl` (mode 60
 python3 -m unittest discover -s tests -v
 ```
 
-39 tests, no network beyond localhost, no real credentials: parsing for each source (both API response shapes), HTTP failures (401/429/500/timeout/garbage) falling through, credential edge cases, a token-leak check on every failure path, the stdio protocol, the verdict table, and the installer in a fake HOME.
+55 tests, no network beyond localhost, no real credentials: parsing for each source (both API response shapes), HTTP failures (401/429/500/timeout/garbage) falling through, credential edge cases, a token-leak check on every failure path, the stdio protocol, the verdict table, and the installer in a fake HOME.
 
 Not supported yet: a custom `CLAUDE_CONFIG_DIR` on macOS (Claude Code uses a different Keychain item name for it).
