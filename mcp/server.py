@@ -13,7 +13,7 @@ History (get_history) comes from the Clausage app's hourly weekly readings: ~/.c
 `python3 server.py --json` prints exactly what get_usage returns, as JSON (exit 1 if no source worked). It's the
 supported way for scripts and background jobs to read usage: don't import this file or set CLAUSAGE_* overrides.
 """
-import json, os, subprocess, sys, time, urllib.error, urllib.request
+import json, os, re, subprocess, sys, time, urllib.error, urllib.request, uuid
 from datetime import datetime
 
 VERSION = "0.3.0"
@@ -21,7 +21,10 @@ HOME = os.path.expanduser(os.environ.get("CLAUSAGE_HOME", "~/.clausage-mcp"))
 STATUSLINE_CACHE = os.path.expanduser(os.environ.get("CLAUSAGE_CACHE", os.path.join(HOME, "usage-latest.json")))
 OAUTH_CACHE = os.path.join(HOME, "oauth-cache.json")
 JOBS_LOG = os.path.join(HOME, "jobs.jsonl")  # one line per check_job, to calibrate job sizes later
-SOURCES_LOG = os.path.join(HOME, "sources.log")  # why a source was passed over (no tokens, no response bodies)
+SOURCES_LOG = os.path.join(HOME, "sources.log")
+WORK_DIR = os.path.join(HOME, "work")      # the work registry: one JSON file per entry
+ALARM_LABEL = "ai.clausage.alarms"         # the launchd job that runs `server.py alarm-tick` every minute
+ALARM_PLIST = os.path.expanduser(os.environ.get("CLAUSAGE_ALARM_PLIST", f"~/Library/LaunchAgents/{ALARM_LABEL}.plist"))  # why a source was passed over (no tokens, no response bodies)
 # Written by the Mac app (App/UsageFile.swift) at this fixed place, whatever CLAUSAGE_HOME says.
 APP_FILE_DEFAULT = "~/.clausage-mcp/app-usage.json"
 APP_FILE = os.path.expanduser(os.environ.get("CLAUSAGE_APP_FILE", APP_FILE_DEFAULT))
@@ -407,6 +410,15 @@ def check_job(args):
         else:
             continue
         verdict = max(verdict, v, key=RANK.index)
+    others, live = committed()
+    sess = snap["limits"].get("session")
+    if live and sess:
+        total = sess["used_percent"] + est + others
+        sess["with_running_work_percent"] = round(total, 1)
+        notes.append(f"{len(live)} other registered job{'s' if len(live) != 1 else ''} running (~{others:.0f}% of a "
+                     f"session); with them the session would reach ~{total:.0f}%")
+        if total >= 100:
+            verdict = max(verdict, "caution", key=RANK.index)
     log_job(args, est, verdict, snap)
     return {"verdict": verdict, "advice": ADVICE[verdict], "notes": notes, "assumed_cost": costs, **snap}
 
@@ -428,6 +440,274 @@ def log_job(args, est, verdict, snap):
         pass
 
 
+# ---------- work registry + alarm clock ----------
+#
+# Agents tell clausage what work they're doing or planning, so every agent can see what's committed against the limits
+# (check_job counts it). clausage never runs, orders or limits anyone's work. The one exception is the alarm clock: an
+# entry can carry a command the agent chose, which clausage runs at a time (or at the session reset) if the work isn't
+# finished and nobody has checked in recently. What that command does is the agent's business.
+
+QUIET_AFTER = 45 * 60          # a running entry with no check-in for this long shows as "quiet" and isn't counted
+KEEP_FINISHED = 7 * 86400      # finished entries are deleted after a week
+ALARM_GRACE = 120              # an alarm "at the reset" fires this long after it, so the new window has opened
+REPEAT_FOR = 7 * 86400         # a repeating alarm stops this long after it was set, unless the work finishes first
+STATUSES = ("running", "planned")
+
+
+def _work_path(wid):
+    if not re.fullmatch(r"[a-z0-9-]{1,40}", str(wid or "")):
+        raise ValueError("bad work id")
+    return os.path.join(WORK_DIR, f"{wid}.json")
+
+
+def _work_load(wid):
+    try:
+        with open(_work_path(wid)) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+
+
+def _work_save(w):
+    os.makedirs(WORK_DIR, exist_ok=True)
+    _write_private(_work_path(w["id"]), w)
+
+
+def _work_all():
+    out = []
+    try:
+        names = os.listdir(WORK_DIR)
+    except OSError:
+        return out
+    for n in names:
+        if n.endswith(".json"):
+            w = _work_load(n[:-5])
+            if isinstance(w, dict) and w.get("id"):
+                out.append(w)
+    return sorted(out, key=lambda w: w.get("created", 0))
+
+
+def _session_reset():
+    lim = (snapshot().get("limits") or {}).get("session") or {}
+    return lim.get("resets_at_unix")
+
+
+def _when(v, now=None):
+    """'reset' | 'HH:MM' (next one, local) | ISO time | unix seconds -> unix seconds."""
+    now = now or time.time()
+    if v in (None, ""):
+        return None
+    if isinstance(v, (int, float)):
+        return float(v)
+    v = str(v).strip()
+    if v == "reset":
+        r = _session_reset()
+        return (r or now + 5 * 3600) + ALARM_GRACE
+    m = re.fullmatch(r"(\d{1,2}):(\d{2})", v)
+    if m:
+        t = datetime.now().replace(hour=int(m[1]), minute=int(m[2]), second=0, microsecond=0).timestamp()
+        return t if t > now else t + 86400
+    t = _ts(v)
+    if t is None:
+        raise ValueError(f"can't read time {v!r}: use 'reset', HH:MM or an ISO time")
+    return t
+
+
+def _size(args):
+    est = args.get("estimate_session_percent")
+    if est is None:
+        est = SIZES.get(args.get("size") or "medium", 10)
+    return float(est)
+
+
+def _work_view(w, now):
+    v = {k: w.get(k) for k in ("id", "title", "project", "status", "size_percent", "note") if w.get(k) is not None}
+    v["registered"] = _clock(w["created"])
+    if w["status"] == "running":
+        age = now - w.get("heartbeat", w["created"])
+        v["last_check_in"] = _dur(age) + " ago"
+        if age > QUIET_AFTER:
+            v["status"] = "quiet"
+    if w.get("start_at"):
+        v["start_at"] = _clock(w["start_at"])
+    a = w.get("alarm")
+    if a:
+        v["alarm"] = {"at": _clock(a["at"]) if a.get("at") else None, "command": a["command"],
+                      "repeat": a.get("repeat", False), "state": a.get("state", "set")}
+        if a.get("fired_at"):
+            v["alarm"]["last_fired"] = _clock(a["fired_at"])
+    return v
+
+
+def _alive(w, now):
+    return w["status"] == "running" and now - w.get("heartbeat", w["created"]) <= QUIET_AFTER
+
+
+def committed(exclude=None, now=None):
+    """(session % committed by running work that has checked in recently, those entries)."""
+    now = now or time.time()
+    live = [w for w in _work_all() if w.get("finished") is None and w["id"] != exclude and _alive(w, now)]
+    return round(sum(w.get("size_percent") or 0 for w in live), 1), live
+
+
+def alarms_enabled():
+    return os.path.exists(ALARM_PLIST)
+
+
+def register_work(args):
+    title = str(args.get("title") or "").strip()
+    if not title:
+        return {"error": "title is required (what the work is)."}
+    status = args.get("status") or "running"
+    if status not in STATUSES:
+        return {"error": f"status must be one of {', '.join(STATUSES)}."}
+    now = time.time()
+    project = args.get("project_dir") or os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd()
+    slug = re.sub(r"[^a-z0-9]+", "-", os.path.basename(project.rstrip("/")).lower()).strip("-")[:24] or "work"
+    w = {"id": f"{slug}-{uuid.uuid4().hex[:6]}", "title": title[:200], "project": project, "status": status,
+         "size_percent": _size(args), "created": now, "heartbeat": now, "finished": None,
+         "session_id": os.environ.get("CLAUDE_CODE_SESSION_ID")}
+    try:
+        if args.get("start_at"):
+            w["start_at"] = _when(args["start_at"], now)
+        if args.get("alarm_command") or args.get("alarm_at"):
+            if not (args.get("alarm_command") and args.get("alarm_at")):
+                return {"error": "an alarm needs both alarm_at and alarm_command."}
+            w["alarm"] = {"at": _when(args["alarm_at"], now), "at_spec": str(args["alarm_at"]),
+                          "command": str(args["alarm_command"]), "cwd": args.get("alarm_cwd") or project,
+                          "repeat": bool(args.get("alarm_repeat")), "state": "set"}
+    except ValueError as e:
+        return {"error": str(e)}
+    _work_save(w)
+    res = {"registered": w["id"], "entry": _work_view(w, now), **work_picture(exclude=w["id"])}
+    if w.get("alarm") and not alarms_enabled():
+        res["warning"] = ("Alarms aren't switched on, so this alarm won't fire. Run "
+                          "`curl -fsSL https://clausage.ai/mcp/install.sh | sh -s -- --alarms` (or `sh install.sh --alarms`).")
+    return res
+
+
+def update_work(args):
+    w = _work_load(args.get("id"))
+    if not w:
+        return {"error": f"no work entry {args.get('id')!r}"}
+    if w.get("finished"):
+        return {"error": f"{w['id']} is already finished ({w['finished']})."}
+    now = time.time()
+    w["heartbeat"] = now
+    if args.get("status") in STATUSES:
+        w["status"] = args["status"]
+    if args.get("note"):
+        w["note"] = str(args["note"])[:300]
+    if args.get("estimate_session_percent") is not None or args.get("size"):
+        w["size_percent"] = _size(args)
+    _work_save(w)
+    return {"updated": w["id"], "entry": _work_view(w, now)}
+
+
+def finish_work(args):
+    w = _work_load(args.get("id"))
+    if not w:
+        return {"error": f"no work entry {args.get('id')!r}"}
+    outcome = args.get("outcome") or "done"
+    if outcome not in ("done", "abandoned"):
+        return {"error": "outcome must be done or abandoned."}
+    w["finished"], w["finished_at"] = outcome, time.time()
+    if args.get("note"):
+        w["note"] = str(args["note"])[:300]
+    _work_save(w)
+    return {"finished": w["id"], "outcome": outcome}
+
+
+def work_picture(exclude=None):
+    now = time.time()
+    entries, finished = [], []
+    for w in _work_all():
+        if w.get("finished"):
+            if now - w.get("finished_at", now) > KEEP_FINISHED:
+                try:
+                    os.remove(_work_path(w["id"]))
+                except OSError:
+                    pass
+            continue
+        if w["id"] != exclude:
+            entries.append(_work_view(w, now))
+    pct, live = committed(exclude, now)
+    projects = {w["project"] for w in live}
+    pic = {"other_work" if exclude else "work": entries,
+           "running_now": f"{len(live)} running in {len(projects)} project{'s' if len(projects) != 1 else ''}, "
+                          f"about {pct:.0f}% of a session committed",
+           "alarms_enabled": alarms_enabled()}
+    return pic
+
+
+def list_work(args):
+    snap = snapshot()
+    res = work_picture()
+    if "error" not in snap:
+        lim = snap["limits"].get("session") or {}
+        res["session"] = {k: lim.get(k) for k in ("used_percent", "left_percent", "resets_at", "resets_in")}
+    return res
+
+
+def _notify(title, text):
+    if os.environ.get("CLAUSAGE_NO_NOTIFY"):
+        return
+    t, x = title.replace('"', "'"), text.replace('"', "'")[:200]
+    try:
+        subprocess.run(["osascript", "-e", f'display notification "{x}" with title "{t}"'],
+                       capture_output=True, timeout=10)
+    except Exception:
+        pass
+
+
+def alarm_tick():
+    """Run by launchd every minute. Fires due alarms: work that isn't finished and hasn't checked in recently gets its
+    own command run, once (or at every session reset with repeat). Never runs anything else."""
+    now = time.time()
+    fired = []
+    for w in _work_all():
+        a = w.get("alarm")
+        if not a or w.get("finished") or a.get("state") == "done" or not a.get("at") or a["at"] > now:
+            continue
+        snap = snapshot()
+        sess = (snap.get("limits") or {}).get("session") or {}
+        if sess.get("left_percent") is not None and sess["left_percent"] < 2 and sess.get("resets_at_unix"):
+            a["at"] = sess["resets_at_unix"] + ALARM_GRACE          # still at the limit: try again after the reset
+            a["state"] = "waiting for reset"
+            _work_save(w)
+            continue
+        if _alive(w, now):
+            note = "skipped: the work checked in recently, so it's still going"
+        else:
+            logdir = os.path.join(WORK_DIR, "logs")
+            os.makedirs(logdir, exist_ok=True)
+            log = os.path.join(logdir, f"{w['id']}-{datetime.now():%Y%m%d-%H%M}.log")
+            env = dict(os.environ, CLAUSAGE_WORK_ID=w["id"])
+            try:
+                with open(log, "ab") as f:
+                    p = subprocess.Popen(["/bin/zsh", "-lc", a["command"]], cwd=a.get("cwd") or w["project"], env=env,
+                                         stdin=subprocess.DEVNULL, stdout=f, stderr=subprocess.STDOUT,
+                                         start_new_session=True)
+                note = f"fired (pid {p.pid}, log {log})"
+                w["status"], w["heartbeat"] = "running", now   # give the woken work time to check in
+                a["fired_at"], a["pid"], a["log"] = now, p.pid, log
+                fired.append(w["id"])
+                _notify("clausage: alarm fired", w["title"])
+            except OSError as e:
+                note = f"failed to start: {e}"
+                _notify("clausage: alarm failed", f"{w['title']}: {e}")
+        a.setdefault("history", []).append(f"{_clock(now)} {note}")
+        a["history"] = a["history"][-20:]
+        if a.get("repeat") and now - w["created"] < REPEAT_FOR:
+            r = _session_reset()
+            a["at"] = (r + ALARM_GRACE) if r and r + ALARM_GRACE > now else now + 5 * 3600
+            a["state"] = "set"
+        else:
+            a["state"] = "done"
+        _work_save(w)
+    return fired
+
+
 TOOLS = [
     {"name": "get_usage",
      "description": "Current Claude plan usage: 5-hour session, weekly, and per-model weekly limits: percent used/left, reset time, even-pace mark, projected runout. Call before planning long work.",
@@ -442,6 +722,31 @@ TOOLS = [
          "estimate_session_percent": {"type": "number"},
          "size": {"type": "string", "enum": list(SIZES)},
          "description": {"type": "string", "description": "What the job is (for the record)."}}}},
+    {"name": "register_work",
+     "description": "Tell clausage about work you're doing or planning (any project), so every agent can see what's committed against the limits; check_job counts running work. Returns an id: call update_work with it now and then to check in (an entry with no check-in for 45 min shows as quiet and stops counting), and finish_work when done. Optional alarm: clausage runs alarm_command at alarm_at ('reset' = just after the 5-hour session reset, 'HH:MM', or ISO) if the work isn't finished and hasn't checked in recently, e.g. to continue overnight after a limit: alarm_command='claude -p \"Continue the work in PROGRESS.md; check in with clausage update_work id=$CLAUSAGE_WORK_ID\" --permission-mode auto'. alarm_repeat=true re-arms it at every reset until the work is finished. clausage never runs, orders or limits work otherwise.",
+     "inputSchema": {"type": "object", "required": ["title"], "properties": {
+         "title": {"type": "string", "description": "What the work is."},
+         "project_dir": {"type": "string", "description": "Repo the work is in (default: this session's project)."},
+         "status": {"type": "string", "enum": list(STATUSES), "description": "running now (default) or planned for later."},
+         "size": {"type": "string", "enum": list(SIZES)},
+         "estimate_session_percent": {"type": "number", "description": "Share of a 5-hour session it will use."},
+         "start_at": {"type": "string", "description": "For planned work: 'reset', 'HH:MM' or ISO."},
+         "alarm_at": {"type": "string", "description": "'reset', 'HH:MM' or ISO."},
+         "alarm_command": {"type": "string", "description": "Shell command to run (zsh -lc) in alarm_cwd. Gets CLAUSAGE_WORK_ID."},
+         "alarm_cwd": {"type": "string"},
+         "alarm_repeat": {"type": "boolean"}}}},
+    {"name": "update_work",
+     "description": "Check in on registered work (keeps it counted as running). Optionally change its status, size or note.",
+     "inputSchema": {"type": "object", "required": ["id"], "properties": {
+         "id": {"type": "string"}, "status": {"type": "string", "enum": list(STATUSES)}, "note": {"type": "string"},
+         "size": {"type": "string", "enum": list(SIZES)}, "estimate_session_percent": {"type": "number"}}}},
+    {"name": "finish_work",
+     "description": "Mark registered work done or abandoned. Its alarm, if any, won't fire again.",
+     "inputSchema": {"type": "object", "required": ["id"], "properties": {
+         "id": {"type": "string"}, "outcome": {"type": "string", "enum": ["done", "abandoned"]}, "note": {"type": "string"}}}},
+    {"name": "list_work",
+     "description": "All registered work across projects: running (with last check-in), quiet, planned, alarms, and the session % committed by running work.",
+     "inputSchema": {"type": "object", "properties": {}}},
 ]
 
 INSTRUCTIONS = ("clausage reports the user's Claude plan limits (5-hour session and weekly). "
@@ -453,7 +758,14 @@ INSTRUCTIONS = ("clausage reports the user's Claude plan limits (5-hour session 
                 "`python3 ~/.clausage-mcp/server.py --json`, which prints what get_usage returns. Don't import "
                 "server.py, set its CLAUSAGE_* overrides, skip its sources, or call Anthropic's usage endpoint "
                 "yourself. If clausage fails, hangs or returns something odd, tell the user what happened (what, "
-                "when, the error) instead of working around it; it gets fixed in clausage.")
+                "when, the error) instead of working around it; it gets fixed in clausage. "
+                "Register work that will run a while (register_work; check in with update_work; finish_work at the "
+                "end) so other agents see it, and call list_work to see what else is running. Work runs in parallel: "
+                "nothing waits in line. To carry on after a usage reset or while the user is away, give the entry an "
+                "alarm (alarm_at='reset', alarm_command, alarm_repeat for overnight), write your progress notes and "
+                "commit first: the alarm starts a fresh process that knows only what's on disk. Don't use "
+                "CronCreate, ScheduleWakeup or sleep loops for this; they die with the session. Scripts can do the "
+                "same with `python3 ~/.clausage-mcp/server.py work <tool> key=value ...`.")
 
 
 def handle(msg):
@@ -465,7 +777,9 @@ def handle(msg):
         return {"tools": TOOLS}
     if m == "tools/call":
         name, args = p.get("name"), p.get("arguments") or {}
-        tools = {"get_usage": lambda: snapshot(), "check_job": lambda: check_job(args), "get_history": lambda: history(args)}
+        tools = {"get_usage": lambda: snapshot(), "check_job": lambda: check_job(args), "get_history": lambda: history(args),
+                 "register_work": lambda: register_work(args), "update_work": lambda: update_work(args),
+                 "finish_work": lambda: finish_work(args), "list_work": lambda: list_work(args)}
         res = tools[name]() if name in tools else {"error": f"unknown tool {name}"}
         return {"content": [{"type": "text", "text": json.dumps(res, indent=1)}], "isError": "error" in res}
     if m == "ping":
@@ -491,7 +805,31 @@ def main():
         sys.stdout.write(json.dumps(reply) + "\n"); sys.stdout.flush()
 
 
+def _cli_work(argv):
+    """server.py work <register_work|update_work|finish_work|list_work> key=value ... -> JSON."""
+    fns = {"register_work": register_work, "update_work": update_work, "finish_work": finish_work, "list_work": list_work}
+    name = argv[0] if argv else ""
+    name = name if name in fns else f"{name}_work" if f"{name}_work" in fns else None
+    if not name:
+        print("usage: server.py work register|update|finish|list key=value ...", file=sys.stderr)
+        return 2
+    args = {}
+    for kv in argv[1:]:
+        k, _, v = kv.partition("=")
+        args[k] = {"true": True, "false": False}.get(v, v)
+        if k == "estimate_session_percent":
+            args[k] = float(v)
+    res = fns[name](args)
+    print(json.dumps(res, indent=1))
+    return 1 if "error" in res else 0
+
+
 if __name__ == "__main__":
+    if len(sys.argv) > 1 and sys.argv[1] == "work":
+        sys.exit(_cli_work(sys.argv[2:]))
+    if len(sys.argv) > 1 and sys.argv[1] == "alarm-tick":
+        alarm_tick()
+        sys.exit(0)
     if "--json" in sys.argv:
         s = snapshot()
         print(json.dumps(s, indent=1))

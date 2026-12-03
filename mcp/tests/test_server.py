@@ -50,6 +50,9 @@ class Base(unittest.TestCase):
         server.APP_HISTORY_FILE = os.path.join(self.tmp, "app-history.json")
         server.APP_FILE = os.path.join(self.tmp, "app-usage.json")
         server.SOURCES_LOG = os.path.join(server.HOME, "sources.log")
+        server.WORK_DIR = os.path.join(server.HOME, "work")
+        server.ALARM_PLIST = os.path.join(self.tmp, "alarms.plist")
+        os.environ["CLAUSAGE_NO_NOTIFY"] = "1"
         server.API_BASE = "http://127.0.0.1:%d" % self.httpd.server_port
         FakeAPI.status, FakeAPI.delay, FakeAPI.hits, FakeAPI.headers_seen = 200, 0, 0, None
         self.now = time.time()
@@ -72,9 +75,9 @@ class Base(unittest.TestCase):
         with open(self.creds, "w") as f:
             json.dump(o, f)
 
-    def write_app(self, age=60, **over):
+    def write_app(self, age=60, session=10, **over):
         snap = {"connected": True, "updated": iso(self.now - age), "refreshMinutes": 1, "limits": [
-            {"kind": "session", "percent": 10, "resetsAt": iso(self.now + 7200), "shortTitle": "Session"},
+            {"kind": "session", "percent": session, "resetsAt": iso(self.now + 7200), "shortTitle": "Session"},
             {"kind": "weekly_all", "percent": 93, "resetsAt": iso(self.now + 86400), "shortTitle": "Weekly · All"},
             {"kind": "weekly_scoped", "percent": 76, "resetsAt": iso(self.now + 86400), "shortTitle": "Weekly · Fable"}]}
         snap.update(over)
@@ -477,7 +480,7 @@ class TestProtocol(Base):
         self.assertEqual(len(r), 5)  # notification gets no reply; parse error does
         self.assertIn("check_job", r[0]["result"]["instructions"])
         self.assertEqual(r[1]["error"]["code"], -32700)
-        self.assertEqual({t["name"] for t in r[2]["result"]["tools"]}, {"get_usage", "check_job", "get_history"})
+        self.assertEqual({t["name"] for t in r[2]["result"]["tools"]}, {"get_usage", "check_job", "get_history", "register_work", "update_work", "finish_work", "list_work"})
         body = json.loads(r[3]["result"]["content"][0]["text"])
         self.assertEqual(body["source"], "oauth"); self.assertEqual(body["verdict"], "go")
         self.assertEqual(r[4]["error"]["code"], -32601)
@@ -509,6 +512,148 @@ class TestProtocol(Base):
         self.assertIn("instead of working around it", server.INSTRUCTIONS)
 
 
+class TestWork(Base):
+    def reg(self, **kw):
+        r = server.register_work({"title": "t", "project_dir": "/x/proj", **kw})
+        self.assertNotIn("error", r, r)
+        return r["registered"]
+
+    def age(self, wid, secs, key="heartbeat"):
+        w = server._work_load(wid); w[key] = time.time() - secs; server._work_save(w)
+
+    def test_register_list_checkin_finish(self):
+        a = self.reg(title="round 7", size="large")
+        b = self.reg(title="docs", project_dir="/x/other", size="small")
+        pic = server.list_work({})
+        self.assertEqual({e["id"] for e in pic["work"]}, {a, b})
+        self.assertIn("2 running in 2 projects, about 32%", pic["running_now"])
+        self.age(a, server.QUIET_AFTER + 60)
+        self.assertIn("quiet", [e["status"] for e in server.list_work({})["work"]])
+        self.assertEqual(server.committed()[0], 2.0)              # quiet work stops counting
+        server.update_work({"id": a, "note": "halfway"})
+        self.assertEqual(server.committed()[0], 32.0)
+        server.finish_work({"id": a, "outcome": "done"})
+        self.assertEqual([e["id"] for e in server.list_work({})["work"]], [b])
+        self.assertIn("already finished", server.update_work({"id": a})["error"])
+        self.age(a, server.KEEP_FINISHED + 60, key="finished_at")
+        server.list_work({})
+        self.assertIsNone(server._work_load(a))                   # old finished entries are cleaned up
+
+    def test_planned_does_not_count(self):
+        self.reg(status="planned", start_at="reset", size="overnight")
+        self.assertEqual(server.committed()[0], 0)
+
+    def test_validation(self):
+        self.assertIn("title", server.register_work({})["error"])
+        self.assertIn("status", server.register_work({"title": "x", "status": "queued"})["error"])
+        self.assertIn("both", server.register_work({"title": "x", "alarm_at": "reset"})["error"])
+        self.assertIn("can't read time", server.register_work({"title": "x", "alarm_at": "soon", "alarm_command": "true"})["error"])
+        self.assertIn("no work entry", server.update_work({"id": "../etc"})["error"])
+
+    def test_alarm_warns_when_alarms_are_off(self):
+        r = server.register_work({"title": "x", "alarm_at": "reset", "alarm_command": "true"})
+        self.assertIn("won't fire", r["warning"])
+        open(server.ALARM_PLIST, "w").write("x")
+        r = server.register_work({"title": "x", "alarm_at": "reset", "alarm_command": "true"})
+        self.assertNotIn("warning", r)
+        a = server._work_load(r["registered"])["alarm"]
+        self.assertAlmostEqual(a["at"], self.now + 3600 + server.ALARM_GRACE, delta=5)  # oauth fake: reset in 1h
+
+    def test_check_job_counts_running_work(self):
+        self.reg(size="large"); self.reg(size="large", project_dir="/x/b")
+        r = server.check_job({"size": "medium"})
+        self.assertEqual(r["limits"]["session"]["with_running_work_percent"], 40 + 10 + 60)
+        self.assertEqual(r["verdict"], "caution")
+        self.assertTrue(any("2 other registered jobs" in n for n in r["notes"]))
+
+    def test_cli(self):
+        env = {**os.environ, "CLAUSAGE_HOME": server.HOME, "CLAUSAGE_APP_FILE": server.APP_FILE,
+               "CLAUSAGE_APP_HISTORY_FILE": server.APP_HISTORY_FILE, "CLAUSAGE_API_BASE": server.API_BASE,
+               "CLAUSAGE_CREDENTIALS_FILE": self.creds, "CLAUSAGE_ALARM_PLIST": server.ALARM_PLIST}
+        run = lambda *a: subprocess.run([sys.executable, os.path.join(ROOT, "server.py"), "work", *a],
+                                        capture_output=True, text=True, env=env, timeout=30)
+        p = run("register", "title=nightly", "size=small", "project_dir=/x/y")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        wid = json.loads(p.stdout)["registered"]
+        self.assertEqual(run("update", f"id={wid}").returncode, 0)
+        self.assertIn(wid, run("list").stdout)
+        self.assertEqual(run("finish", f"id={wid}", "outcome=done").returncode, 0)
+        self.assertEqual(run("bogus").returncode, 2)
+
+
+class TestAlarm(Base):
+    def setUp(self):
+        super().setUp()
+        self.cwd = os.path.join(self.tmp, "proj"); os.makedirs(self.cwd)
+
+    def alarm(self, at=-10, heartbeat_age=server.QUIET_AFTER + 60, repeat=False, cmd='echo "$CLAUSAGE_WORK_ID" > fired.txt'):
+        r = server.register_work({"title": "overnight", "project_dir": self.cwd, "alarm_at": "reset",
+                                  "alarm_command": cmd, "alarm_repeat": repeat})
+        w = server._work_load(r["registered"])
+        w["alarm"]["at"] = time.time() + at
+        w["heartbeat"] = time.time() - heartbeat_age
+        server._work_save(w)
+        return w["id"]
+
+    def fired_file(self, wait=5):
+        f = os.path.join(self.cwd, "fired.txt")
+        for _ in range(wait * 10):
+            if os.path.exists(f) and open(f).read().strip():
+                return open(f).read().strip()
+            time.sleep(0.1)
+        return None
+
+    def test_fires_due_alarm_for_quiet_work_once(self):
+        wid = self.alarm()
+        self.assertEqual(server.alarm_tick(), [wid])
+        self.assertEqual(self.fired_file(), wid)                 # the command got CLAUSAGE_WORK_ID, ran in its cwd
+        w = server._work_load(wid)
+        self.assertEqual((w["alarm"]["state"], w["status"]), ("done", "running"))
+        self.assertTrue(server._alive(w, time.time()))           # woken work gets time to check in
+        os.remove(os.path.join(self.cwd, "fired.txt"))
+        self.assertEqual(server.alarm_tick(), [])                # one-shot
+
+    def test_skips_work_that_checked_in(self):
+        wid = self.alarm(heartbeat_age=60)
+        self.assertEqual(server.alarm_tick(), [])
+        self.assertIsNone(self.fired_file(wait=1))
+        self.assertIn("skipped", server._work_load(wid)["alarm"]["history"][-1])
+
+    def test_never_fires_finished_or_early(self):
+        wid = self.alarm()
+        server.finish_work({"id": wid})
+        self.alarm(at=600)
+        self.assertEqual(server.alarm_tick(), [])
+
+    def test_waits_for_reset_when_at_limit(self):
+        os.remove(self.creds)                                    # usage from the app: session at 99%
+        self.write_app(session=99)
+        wid = self.alarm()
+        self.assertEqual(server.alarm_tick(), [])
+        a = server._work_load(wid)["alarm"]
+        self.assertEqual(a["state"], "waiting for reset")
+        self.assertAlmostEqual(a["at"], self.now + 7200 + server.ALARM_GRACE, delta=5)
+
+    def test_repeat_rearms_at_next_reset(self):
+        wid = self.alarm(repeat=True)
+        self.assertEqual(server.alarm_tick(), [wid])
+        a = server._work_load(wid)["alarm"]
+        self.assertEqual(a["state"], "set")
+        self.assertAlmostEqual(a["at"], self.now + 3600 + server.ALARM_GRACE, delta=5)
+
+    def test_repeat_stops_after_a_week(self):
+        wid = self.alarm(repeat=True)
+        w = server._work_load(wid); w["created"] -= server.REPEAT_FOR + 60; server._work_save(w)
+        server.alarm_tick()
+        self.assertEqual(server._work_load(wid)["alarm"]["state"], "done")
+
+    def test_tools_listed_and_instructions(self):
+        names = {t["name"] for t in server.TOOLS}
+        self.assertTrue({"register_work", "update_work", "finish_work", "list_work"} <= names)
+        self.assertIn("register_work", server.INSTRUCTIONS)
+        self.assertIn("Don't use CronCreate", server.INSTRUCTIONS)
+
+
 class TestInstaller(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
@@ -518,6 +663,8 @@ class TestInstaller(unittest.TestCase):
         open(os.path.join(self.bin, "claude"), "w").write(f'#!/bin/sh\necho "$*" >> {self.log}\n')
         os.chmod(os.path.join(self.bin, "claude"), 0o755)
         sec = os.path.join(self.bin, "security"); open(sec, "w").write("#!/bin/sh\nexit 44\n"); os.chmod(sec, 0o755)
+        self.lc_log = os.path.join(self.tmp, "launchctl.log")       # never the real launchctl
+        lc = os.path.join(self.bin, "launchctl"); open(lc, "w").write(f'#!/bin/sh\necho "$*" >> {self.lc_log}\n'); os.chmod(lc, 0o755)
         self.settings = os.path.join(self.home, ".claude", "settings.json")
         json.dump({"statusLine": {"type": "command", "command": "echo MINE"}, "other": 1}, open(self.settings, "w"))
 
@@ -569,6 +716,25 @@ class TestInstaller(unittest.TestCase):
         s = json.load(open(self.settings))
         self.assertEqual(s["statusLine"]["command"], "echo MINE")
         self.assertFalse(os.path.exists(os.path.join(self.home, ".clausage-mcp")))
+
+    def test_alarms_optin_keep_off_uninstall(self):
+        plist = os.path.join(self.home, "Library", "LaunchAgents", "ai.clausage.alarms.plist")
+        self.assertEqual(self.sh().returncode, 0)
+        self.assertFalse(os.path.exists(plist))                    # off unless asked
+        p = self.sh("--alarms")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        x = open(plist).read()
+        self.assertIn(os.path.join(self.home, ".clausage-mcp", "server.py") + "</string><string>alarm-tick", x)
+        self.assertIn("<key>AbandonProcessGroup</key><true/>", x)
+        self.assertIn("bootstrap gui/", open(self.lc_log).read())
+        self.assertIn("alarms still on", self.sh().stdout)        # a plain re-install keeps them
+        self.assertTrue(os.path.exists(plist))
+        self.assertEqual(self.sh("--no-alarms").returncode, 0)
+        self.assertFalse(os.path.exists(plist))
+        self.sh("--alarms")
+        self.assertEqual(self.sh("uninstall").returncode, 0)
+        self.assertFalse(os.path.exists(plist))
+        self.assertIn("bootout gui/", open(self.lc_log).read())
 
 
 if __name__ == "__main__":
