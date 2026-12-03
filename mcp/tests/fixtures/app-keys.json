@@ -1,6 +1,8 @@
 {
   "archiveDir" : "History",
   "archiveFile" : "weeklyHistory.json",
+  "historyFile" : ".clausage-mcp\/app-history.json",
+  "historyKeepKey" : "keepWeeks",
   "historyKey" : "weeklyHistory",
   "macGroupID" : "G3GED29J33.com.postfl.clausage",
   "retentionKey" : "historyWeeks",

@@ -1,7 +1,7 @@
 """clausage MCP tests: stdlib unittest, no network beyond localhost, no real credentials.
 Run: python3 -m unittest discover -s tests -v   (from mcp/)
 """
-import http.server, io, json, os, plistlib, shutil, subprocess, sys, tempfile, threading, time, unittest
+import http.server, io, json, os, shutil, subprocess, sys, tempfile, threading, time, unittest
 from contextlib import redirect_stderr, redirect_stdout
 from datetime import datetime, timezone
 
@@ -47,7 +47,7 @@ class Base(unittest.TestCase):
         server.OAUTH_CACHE = os.path.join(server.HOME, "oauth-cache.json")
         server.JOBS_LOG = os.path.join(server.HOME, "jobs.jsonl")
         server.STATUSLINE_CACHE = os.path.join(server.HOME, "usage-latest.json")
-        server.APP_PLIST = os.path.join(self.tmp, "app.plist")
+        server.APP_HISTORY_FILE = os.path.join(self.tmp, "app-history.json")
         server.APP_FILE = os.path.join(self.tmp, "app-usage.json")
         server.SOURCES_LOG = os.path.join(server.HOME, "sources.log")
         server.API_BASE = "http://127.0.0.1:%d" % self.httpd.server_port
@@ -216,9 +216,10 @@ class TestAppFirst(Base):
         self.assertEqual(server.snapshot()["source"], "oauth")
 
     def test_never_opens_the_app_group(self):
-        server.APP_PLIST = "/dev/null/never-opened"     # any open() of it would raise NotADirectoryError
-        self.write_app()
-        self.assertEqual(server.snapshot()["source"], "app")
+        # A background program opening the app's App Group gets a macOS access prompt and hangs (2026-12-03).
+        src = open(os.path.join(ROOT, "server.py")).read()
+        self.assertNotIn("Group Containers", src)
+        self.assertNotIn("plistlib", src)
 
 
 class TestSourcesLog(Base):
@@ -273,22 +274,16 @@ class TestApp(Base):
 class TestHistory(Base):
     def setUp(self):
         super().setUp()
-        server.APP_HISTORY_DIR = os.path.join(self.tmp, "History")
-
     def week(self, start, pcts, step=3600):
         return {"start": start, "resetsAt": start + 7 * 86400, "samples": len(pcts),
                 "readings": [{"t": start + 60 + i * step, "pct": p} for i, p in enumerate(pcts)]}
 
-    def write(self, plist_weeks, archive_weeks=None, keep=None):
-        d = {"weeklyHistory": json.dumps({"weeks": plist_weeks, "owner": "org"}).encode()}
+    def write(self, weeks, keep=None):
+        d = {"weeks": weeks, "owner": "org"}
         if keep is not None:
-            d["historyWeeks"] = keep
-        with open(server.APP_PLIST, "wb") as f:
-            plistlib.dump(d, f)
-        if archive_weeks is not None:
-            os.makedirs(server.APP_HISTORY_DIR, exist_ok=True)
-            with open(os.path.join(server.APP_HISTORY_DIR, "weeklyHistory.json"), "w") as f:
-                json.dump({"weeks": archive_weeks, "owner": "org"}, f)
+            d["keepWeeks"] = keep
+        with open(server.APP_HISTORY_FILE, "w") as f:
+            json.dump(d, f)
 
     def test_last_week_and_days(self):
         cur = self.now - 86400
@@ -304,14 +299,13 @@ class TestHistory(Base):
         self.assertEqual([d["used_percent"] for d in last_w["days"]], [10, 20, 25, 40])
         self.assertEqual(h["kept_weeks"], 2)
 
-    def test_archive_merges_and_limit(self):
+    def test_weeks_limit_and_keep(self):
         base = self.now - 30 * 86400
-        old = [self.week(base, [50]), self.week(base + 7 * 86400, [60])]
-        recent = [self.week(base + 14 * 86400, [70]), self.week(base + 21 * 86400, [80])]
-        self.write(recent, archive_weeks=old + [self.week(base + 14 * 86400, [1])], keep=13)
+        weeks = [self.week(base + i * 7 * 86400, [p]) for i, p in enumerate([50, 60, 70, 80])]
+        self.write(list(reversed(weeks)), keep=13)  # order in the file doesn't matter
         h = server.history({"weeks": 3})
         self.assertEqual(h["weeks_available"], 4)
-        self.assertEqual([w["final_percent"] for w in h["weeks"]], [80, 70, 60])  # plist wins over archive
+        self.assertEqual([w["final_percent"] for w in h["weeks"]], [80, 70, 60])
         self.assertEqual(h["kept_weeks"], 13)
         self.assertEqual(server.history({"weeks": "junk"})["weeks"][0]["final_percent"], 80)
 
@@ -332,9 +326,10 @@ class TestHistory(Base):
 
     def test_missing_and_garbage(self):
         self.assertIn("No usage history", server.history({})["error"])
-        with open(server.APP_PLIST, "wb") as f:
-            plistlib.dump({"weeklyHistory": b"garbage"}, f)
-        self.assertIn("error", server.history({}))
+        for junk in ("garbage", "[1]", '{"weeks": "x"}'):
+            with open(server.APP_HISTORY_FILE, "w") as f:
+                f.write(junk)
+            self.assertIn("error", server.history({}))
 
 
 class TestAppContract(Base):
@@ -348,17 +343,12 @@ class TestAppContract(Base):
     def setUp(self):
         super().setUp()
         os.remove(self.creds)  # force past oauth
-        server.APP_HISTORY_DIR = os.path.join(self.tmp, "History")
 
     def test_keys(self):
         k = json.loads(self.fixture("app-keys.json"))
-        self.assertEqual(server.APP_GROUP, k["macGroupID"])
-        self.assertEqual(server.SNAPSHOT_KEY, k["snapshotKey"])
-        self.assertEqual(server.HISTORY_KEY, k["historyKey"])
-        self.assertEqual(server.RETENTION_KEY, k["retentionKey"])
-        self.assertEqual(server.ARCHIVE_DIR, k["archiveDir"])
-        self.assertEqual(server.HISTORY_KEY + ".json", k["archiveFile"])
         self.assertEqual(server.APP_FILE_DEFAULT, "~/" + k["usageFile"])
+        self.assertEqual(server.APP_HISTORY_FILE_DEFAULT, "~/" + k["historyFile"])
+        self.assertEqual("keepWeeks", k["historyKeepKey"])
         self.assertEqual("refreshMinutes", k["usageRefreshKey"])
 
     def test_usage_file(self):
@@ -371,10 +361,13 @@ class TestAppContract(Base):
         self.assertEqual({k: v["used_percentage"] for k, v in rl.items()}, {"five_hour": 10, "seven_day": 93})
         self.assertEqual(server._ts(rl["five_hour"]["resets_at"]), server._ts("2026-09-21T16:13:20Z"))
 
-    def test_history(self):
-        with open(server.APP_PLIST, "wb") as f:
-            plistlib.dump({server.HISTORY_KEY: self.fixture("app-weekly-history.json")}, f)
-        w = server.history({})["weeks"][0]
+    def test_history_file(self):
+        with open(server.APP_HISTORY_FILE, "wb") as f:
+            f.write(self.fixture("app-history.json"))
+        h = server.history({})
+        self.assertEqual(h["weeks_available"], 2)
+        self.assertEqual(h["kept_weeks"], 13)
+        w = h["weeks"][0]
         self.assertEqual(w["final_percent"], 95)
         self.assertEqual(w["readings"], 4)
         self.assertEqual([d["used_percent"] for d in w["days"]], [10, 20, 25, 40])
@@ -465,7 +458,7 @@ class TestNoLeak(Base):
 
 class TestProtocol(Base):
     def run_server(self, *lines, args=()):
-        env = {**os.environ, "CLAUSAGE_HOME": server.HOME, "CLAUSAGE_APP_PLIST": server.APP_PLIST,
+        env = {**os.environ, "CLAUSAGE_HOME": server.HOME, "CLAUSAGE_APP_HISTORY_FILE": server.APP_HISTORY_FILE,
                "CLAUSAGE_APP_FILE": server.APP_FILE,
                "CLAUSAGE_API_BASE": server.API_BASE, "CLAUSAGE_CREDENTIALS_FILE": self.creds}
         p = subprocess.run([sys.executable, os.path.join(ROOT, "server.py"), *args], input="\n".join(lines) + "\n",

@@ -34,7 +34,7 @@ First source that works wins:
 
 When a source is passed over, the reason goes to `~/.clausage-mcp/sources.log` (no tokens, last 500 lines).
 
-`get_history` needs the Clausage Mac app: it reads the hourly weekly readings the app saves (the last two weeks, more if Settings → Keep history is longer).
+`get_history` needs the Clausage Mac app: it reads the hourly weekly readings the app saves to `~/.clausage-mcp/app-history.json` (the last two weeks, more if Settings → Keep history is longer).
 
 ## Privacy
 

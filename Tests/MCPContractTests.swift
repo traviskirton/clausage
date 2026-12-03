@@ -34,6 +34,22 @@ final class MCPContractTests: XCTestCase {
         try check(XCTUnwrap(UsageFile.data(snap, refreshMinutes: 1)), golden: "app-usage.json")
     }
 
+    /// `~/.clausage-mcp/app-history.json`, what `get_history` reads: archive + recent weeks, plus `keepWeeks`.
+    func testHistoryFileMatchesGolden() throws {
+        let start = t0.addingTimeInterval(-7 * 86_400)
+        let week = { (s: Date, pcts: [Double]) in
+            WeeklyHistory.Week(start: s, resetsAt: s.addingTimeInterval(7 * 86_400),
+                               readings: pcts.enumerated().map { .init(t: s.addingTimeInterval(60 + Double($0.offset) * 86_400), pct: $0.element) },
+                               samples: pcts.count)
+        }
+        let archive = WeeklyHistory(weeks: [week(start.addingTimeInterval(-7 * 86_400), [50]), week(start, [1])], owner: "org")
+        let recent = WeeklyHistory(weeks: [week(start, [10, 30, 55, 95])], owner: "org")
+        let merged = UsageFile.merged(recent: recent, archive: archive)
+        XCTAssertEqual(merged.weeks.map { $0.readings.last?.pct }, [50, 95])  // recent copy wins for the same week
+        XCTAssertEqual(UsageFile.merged(recent: recent, archive: WeeklyHistory(weeks: archive.weeks, owner: "other")).weeks.count, 1)
+        try check(XCTUnwrap(UsageFile.historyData(merged, keepWeeks: 13)), golden: "app-history.json")
+    }
+
     func testWeeklyHistoryMatchesGolden() throws {
         let start = t0.addingTimeInterval(-7 * 86_400)
         let readings = [10.0, 30, 55, 95].enumerated().map { i, p in
@@ -53,7 +69,9 @@ final class MCPContractTests: XCTestCase {
             "archiveDir": HistoryArchive.folder,
             "archiveFile": "\(HistoryStore.key).json",
             "usageFile": ".clausage-mcp/\(UsageFile.name)",
-            "usageRefreshKey": UsageFile.refreshKey]
+            "usageRefreshKey": UsageFile.refreshKey,
+            "historyFile": ".clausage-mcp/\(UsageFile.historyName)",
+            "historyKeepKey": UsageFile.keepKey]
         let data = try JSONSerialization.data(withJSONObject: keys, options: [.sortedKeys])
         try check(data, golden: "app-keys.json")
     }

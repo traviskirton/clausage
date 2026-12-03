@@ -8,10 +8,10 @@ Sources, first fresh one wins:
              when the app isn't running, isn't signed in, or its file is older than two of its refreshes
   statusline ~/.clausage-mcp/usage-latest.json, written by the optional statusline shim
 Why a source was passed over goes to ~/.clausage-mcp/sources.log.
-History (get_history) comes from the Clausage app's hourly weekly readings: App Group plist + History/ archive.
+History (get_history) comes from the Clausage app's hourly weekly readings: ~/.clausage-mcp/app-history.json.
 `python3 server.py --check` prints the source used and the percentages.
 """
-import json, os, plistlib, subprocess, sys, time, urllib.error, urllib.request
+import json, os, subprocess, sys, time, urllib.error, urllib.request
 from datetime import datetime
 
 VERSION = "0.3.0"
@@ -24,13 +24,11 @@ SOURCES_LOG = os.path.join(HOME, "sources.log")  # why a source was passed over 
 APP_FILE_DEFAULT = "~/.clausage-mcp/app-usage.json"
 APP_FILE = os.path.expanduser(os.environ.get("CLAUSAGE_APP_FILE", APP_FILE_DEFAULT))
 API_BASE = os.environ.get("CLAUSAGE_API_BASE", "https://api.anthropic.com")
-# The Mac app's App Group. These names and the JSON fields inside are the app's; MCPContractTests (Swift) and
-# TestAppContract (here) check both sides against mcp/tests/fixtures/.
-APP_GROUP = "G3GED29J33.com.postfl.clausage"
-SNAPSHOT_KEY, HISTORY_KEY, RETENTION_KEY, ARCHIVE_DIR = "snapshot", "weeklyHistory", "historyWeeks", "History"
-APP_PLIST = os.path.expanduser(os.environ.get("CLAUSAGE_APP_PLIST",
-    f"~/Library/Group Containers/{APP_GROUP}/Library/Preferences/{APP_GROUP}.plist"))
-APP_HISTORY_DIR = os.path.expanduser(os.environ.get("CLAUSAGE_APP_HISTORY", f"~/Library/Group Containers/{APP_GROUP}/{ARCHIVE_DIR}"))
+# The Mac app's history file (App/UsageFile.swift): the active account's weekly history, archive included, plus
+# keepWeeks. Like app-usage.json it's a plain file, never the App Group (see src_app). The names and JSON fields are
+# the app's; MCPContractTests (Swift) and TestAppContract (here) check both sides against mcp/tests/fixtures/.
+APP_HISTORY_FILE_DEFAULT = "~/.clausage-mcp/app-history.json"
+APP_HISTORY_FILE = os.path.expanduser(os.environ.get("CLAUSAGE_APP_HISTORY_FILE", APP_HISTORY_FILE_DEFAULT))
 TTL, BACKOFF_429, FRESH, STALE = 60, 300, 15 * 60, 10 * 60
 
 # window key -> (display name, length in seconds)
@@ -248,23 +246,17 @@ def _history_weeks(raw):
 
 
 def load_history():
-    """(weeks oldest first, kept-weeks setting). The archive holds older weeks; the plist the last two (it wins)."""
-    weeks, keep = {}, None
+    """(weeks oldest first, kept-weeks setting), from the app's history file."""
     try:
-        with open(os.path.join(APP_HISTORY_DIR, HISTORY_KEY + ".json"), "rb") as f:
-            for w in _history_weeks(f.read()):
-                weeks[round(w["resetsAt"] / 3600)] = w
-    except OSError:
-        pass
-    try:
-        with open(APP_PLIST, "rb") as f:
-            d = plistlib.load(f)
-        keep = d.get(RETENTION_KEY)
-        for w in _history_weeks(d.get(HISTORY_KEY) or b"null"):
-            weeks[round(w["resetsAt"] / 3600)] = w
+        with open(APP_HISTORY_FILE, "rb") as f:
+            raw = f.read()
+        keep = json.loads(raw).get("keepWeeks")
     except Exception:
-        pass
-    return [weeks[k] for k in sorted(weeks)], keep
+        return [], None
+    weeks = {}
+    for w in _history_weeks(raw):
+        weeks[round(w["resetsAt"] / 3600)] = w
+    return [weeks[k] for k in sorted(weeks)], keep if isinstance(keep, int) else None
 
 
 def _day(t):

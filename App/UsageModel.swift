@@ -96,6 +96,7 @@ final class UsageModel: ObservableObject {
             let signedOut = SharedStore.Snapshot(limits: [], updated: Date(), connected: false)
             SharedStore.save(signedOut)
             UsageFile.write(signedOut)
+            UsageFile.writeHistory(WeeklyHistory(), keepWeeks: HistoryRetention.weeks())
         } else if let data = UserDefaults.standard.data(forKey: "accounts"),
                   let saved = try? JSONDecoder().decode([Account].self, from: data) {
             accounts = saved
@@ -392,7 +393,10 @@ final class UsageModel: ObservableObject {
                                         plan: st?.plan, planUpdated: st?.planFetched, breakdown: st?.breakdown,
                                         weekly: st?.weekly, credits: st?.credits)
         SharedStore.save(snap)
-        UsageFile.write(snap)  // what the clausage MCP and background scripts read
+        // What the clausage MCP and background scripts read.
+        UsageFile.write(snap)
+        let archive = active.map { HistoryArchive.load(key: Self.historyKey($0.id)) } ?? WeeklyHistory()
+        UsageFile.writeHistory(UsageFile.merged(recent: history, archive: archive), keepWeeks: HistoryRetention.weeks())
         WidgetCenter.shared.reloadAllTimelines()
     }
 
