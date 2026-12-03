@@ -15,7 +15,7 @@ enum Prefs {
             "notifySoon": true,
             "soonMinutes": 10,
             "notifyReset": true,
-            "refreshMinutes": 1,
+            "refreshMinutes": 5,
             "notifyOutage": false,
         ])
         // Ring was dropped from the menu bar options; its closest replacement is Bars.

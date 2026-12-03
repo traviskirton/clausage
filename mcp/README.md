@@ -28,7 +28,7 @@ The server tells Claude to call `check_job` before big work (subagents, workflow
 
 First source that works wins:
 
-1. **The Clausage Mac app**, if it's running and signed in. The app is the one thing that asks claude.ai, on its refresh schedule (every minute by default), and saves the numbers to `~/.clausage-mcp/app-usage.json`. Every Claude Code session and script reads that file, so nine projects cost no extra requests. It's a plain file, so background jobs (launchd, `claude -p`) read it without a macOS permission prompt. Numbers older than two of the app's refreshes are passed over.
+1. **The Clausage Mac app**, if it's running and signed in. The app is the one thing that asks claude.ai, on its refresh schedule (Settings → Refresh every: 1, 5, 15 or 30 minutes; 5 by default), and saves the numbers to `~/.clausage-mcp/app-usage.json`. Every Claude Code session and script reads that file, so nine projects cost no extra requests. It's a plain file, so background jobs (launchd, `claude -p`) read it without a macOS permission prompt. Numbers older than two of the app's refreshes are passed over.
 2. **Claude's usage endpoint**, only when the app can't answer. It uses the login Claude Code already has (macOS Keychain, or `~/.claude/.credentials.json`), and results are cached for 60 seconds.
 3. **The statusline shim**, if you installed it with `--statusline`.
 

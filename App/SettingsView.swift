@@ -647,7 +647,7 @@ struct GeneralTab: View {
     @AppStorage("tintIcon") private var tint = true
     @AppStorage("fillBase") private var fillBase = "auto"
     @AppStorage("fillAccent") private var fillAccent = false
-    @AppStorage("refreshMinutes") private var refresh = 1
+    @AppStorage("refreshMinutes") private var refresh = 5
     @AppStorage(HistoryRetention.key, store: SharedStore.defaults) private var keepWeeks = HistoryRetention.standard
 
     /// The menu bar shows All models.
