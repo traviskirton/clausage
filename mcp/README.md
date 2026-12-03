@@ -28,9 +28,11 @@ The server tells Claude to call `check_job` before big work (subagents, workflow
 
 First source that works wins:
 
-1. **Claude's usage endpoint**, using the login Claude Code already has (macOS Keychain, or `~/.claude/.credentials.json`). Results are cached for 60 seconds.
-2. **The Clausage Mac app**, if installed and signed in.
+1. **The Clausage Mac app**, if it's running and signed in. The app is the one thing that asks claude.ai, on its refresh schedule (every minute by default), and saves the numbers to `~/.clausage-mcp/app-usage.json`. Every Claude Code session and script reads that file, so nine projects cost no extra requests. It's a plain file, so background jobs (launchd, `claude -p`) read it without a macOS permission prompt. Numbers older than two of the app's refreshes are passed over.
+2. **Claude's usage endpoint**, only when the app can't answer. It uses the login Claude Code already has (macOS Keychain, or `~/.claude/.credentials.json`), and results are cached for 60 seconds.
 3. **The statusline shim**, if you installed it with `--statusline`.
+
+When a source is passed over, the reason goes to `~/.clausage-mcp/sources.log` (no tokens, last 500 lines).
 
 `get_history` needs the Clausage Mac app: it reads the hourly weekly readings the app saves (the last two weeks, more if Settings → Keep history is longer).
 
@@ -52,6 +54,6 @@ Every `check_job` call appends one line to `~/.clausage-mcp/jobs.jsonl` (mode 60
 python3 -m unittest discover -s tests -v
 ```
 
-24 tests, no network beyond localhost, no real credentials: parsing for each source (both API response shapes), HTTP failures (401/429/500/timeout/garbage) falling through, credential edge cases, a token-leak check on every failure path, the stdio protocol, the verdict table, and the installer in a fake HOME.
+39 tests, no network beyond localhost, no real credentials: parsing for each source (both API response shapes), HTTP failures (401/429/500/timeout/garbage) falling through, credential edge cases, a token-leak check on every failure path, the stdio protocol, the verdict table, and the installer in a fake HOME.
 
 Not supported yet: a custom `CLAUDE_CONFIG_DIR` on macOS (Claude Code uses a different Keychain item name for it).
