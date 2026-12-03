@@ -93,7 +93,9 @@ final class UsageModel: ObservableObject {
             }
             launchAtLogin = false
             Notifier.cancelAll()
-            SharedStore.save(.init(limits: [], updated: Date(), connected: false))
+            let signedOut = SharedStore.Snapshot(limits: [], updated: Date(), connected: false)
+            SharedStore.save(signedOut)
+            UsageFile.write(signedOut)
         } else if let data = UserDefaults.standard.data(forKey: "accounts"),
                   let saved = try? JSONDecoder().decode([Account].self, from: data) {
             accounts = saved
@@ -386,9 +388,11 @@ final class UsageModel: ObservableObject {
     private func publishSnapshot() {
         HistoryStore.save(history)
         let st = activeState
-        SharedStore.save(.init(limits: limits, updated: updated ?? Date(), connected: connected,
-                               plan: st?.plan, planUpdated: st?.planFetched, breakdown: st?.breakdown,
-                               weekly: st?.weekly, credits: st?.credits))
+        let snap = SharedStore.Snapshot(limits: limits, updated: updated ?? Date(), connected: connected,
+                                        plan: st?.plan, planUpdated: st?.planFetched, breakdown: st?.breakdown,
+                                        weekly: st?.weekly, credits: st?.credits)
+        SharedStore.save(snap)
+        UsageFile.write(snap)  // what the clausage MCP and background scripts read
         WidgetCenter.shared.reloadAllTimelines()
     }
 

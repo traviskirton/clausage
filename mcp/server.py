@@ -2,9 +2,12 @@
 """clausage MCP: Claude plan usage for Claude Code. Stdio JSON-RPC, stdlib only.
 
 Sources, first fresh one wins:
-  oauth      GET api.anthropic.com/api/oauth/usage with Claude Code's own login (read locally, never logged)
-  app        the Clausage Mac app's snapshot (App Group plist)
+  app        ~/.clausage-mcp/app-usage.json, written by the Clausage Mac app on every refresh. The app is the one
+             poller; this file is a plain file, so background programs read it without a macOS access prompt
+  oauth      GET api.anthropic.com/api/oauth/usage with Claude Code's own login (read locally, never logged), only
+             when the app isn't running, isn't signed in, or its file is older than two of its refreshes
   statusline ~/.clausage-mcp/usage-latest.json, written by the optional statusline shim
+Why a source was passed over goes to ~/.clausage-mcp/sources.log.
 History (get_history) comes from the Clausage app's hourly weekly readings: App Group plist + History/ archive.
 `python3 server.py --check` prints the source used and the percentages.
 """
@@ -16,6 +19,10 @@ HOME = os.path.expanduser(os.environ.get("CLAUSAGE_HOME", "~/.clausage-mcp"))
 STATUSLINE_CACHE = os.path.expanduser(os.environ.get("CLAUSAGE_CACHE", os.path.join(HOME, "usage-latest.json")))
 OAUTH_CACHE = os.path.join(HOME, "oauth-cache.json")
 JOBS_LOG = os.path.join(HOME, "jobs.jsonl")  # one line per check_job, to calibrate job sizes later
+SOURCES_LOG = os.path.join(HOME, "sources.log")  # why a source was passed over (no tokens, no response bodies)
+# Written by the Mac app (App/UsageFile.swift) at this fixed place, whatever CLAUSAGE_HOME says.
+APP_FILE_DEFAULT = "~/.clausage-mcp/app-usage.json"
+APP_FILE = os.path.expanduser(os.environ.get("CLAUSAGE_APP_FILE", APP_FILE_DEFAULT))
 API_BASE = os.environ.get("CLAUSAGE_API_BASE", "https://api.anthropic.com")
 # The Mac app's App Group. These names and the JSON fields inside are the app's; MCPContractTests (Swift) and
 # TestAppContract (here) check both sides against mcp/tests/fixtures/.
@@ -181,19 +188,27 @@ APP_KINDS = {"session": "five_hour", "weekly_all": "seven_day"}
 
 
 def src_app():
+    """The app's plain file. Never the App Group plist: a background program opening that gets a macOS access
+    prompt and waits until someone clicks (2026-12-03, a launchd job sat there from 00:30 to 06:47)."""
     try:
-        with open(APP_PLIST, "rb") as f:
-            raw = plistlib.load(f).get(SNAPSHOT_KEY)
-        s = json.loads(raw)
+        with open(APP_FILE, "rb") as f:
+            s = json.load(f)
+        if not isinstance(s, dict):
+            raise ValueError
     except FileNotFoundError:
-        raise SourceError("Clausage app not installed")
+        raise SourceError("Clausage app not running or not installed (no app-usage.json)")
     except Exception:
-        raise SourceError("Clausage app snapshot unreadable")
+        raise SourceError("Clausage app file unreadable")
     if s.get("sample") or s.get("cleared") or not s.get("connected"):
         raise SourceError("Clausage app is not signed in")
     at = _ts(s.get("updated")) or 0
-    if time.time() - at > FRESH:
-        raise SourceError("Clausage app snapshot is older than 15 minutes")
+    try:
+        every = max(1, int(s.get("refreshMinutes") or 0)) * 60
+    except (TypeError, ValueError):
+        every = 0
+    max_age = 2 * every + 120 if every else FRESH  # two missed refreshes: the app has stopped or can't reach claude.ai
+    if time.time() - at > max_age:
+        raise SourceError(f"Clausage app numbers are {_dur(time.time() - at)} old (app quit, asleep or offline)")
     limits = {}
     for l in s.get("limits") or []:
         k = APP_KINDS.get(l.get("kind"))
@@ -299,7 +314,28 @@ def history(args):
     return res
 
 
-SOURCES = [("oauth", src_oauth), ("app", src_app), ("statusline", src_statusline)]
+SOURCES = [("app", src_app), ("oauth", src_oauth), ("statusline", src_statusline)]
+
+
+def log_sources(used, errors):
+    """One line per change in which sources failed and why, so a bad night can be explained later. Repeats of the
+    same line are written at most every 10 minutes; the file is trimmed to its last 500 lines."""
+    if not errors:
+        return
+    line = f"used={used or 'none'} " + "; ".join(f"{k}: {v}" for k, v in errors.items())
+    try:
+        os.makedirs(HOME, exist_ok=True)
+        lines = open(SOURCES_LOG).read().splitlines() if os.path.exists(SOURCES_LOG) else []
+        if lines:
+            last_at, _, last = lines[-1].partition(" ")
+            if last == line and time.time() - (_ts(last_at) or 0) < 600:
+                return
+        lines = (lines + [f"{datetime.now().astimezone().isoformat(timespec='seconds')} {line}"])[-500:]
+        with open(SOURCES_LOG + ".tmp", "w") as f:
+            f.write("\n".join(lines) + "\n")
+        os.replace(SOURCES_LOG + ".tmp", SOURCES_LOG)
+    except OSError:
+        pass
 
 
 # ---------- tools ----------
@@ -315,7 +351,9 @@ def snapshot():
         except Exception as e:  # never let a source crash the server; type name only, no message
             errors[name] = f"failed ({type(e).__name__})"
     else:
+        log_sources(None, errors)
         return {"error": "No usage source worked.", "sources": errors}
+    log_sources(name, errors)
     now = time.time(); at = data.get("at", now)
     out = {"source": data["source"], "as_of": _clock(at), "age_seconds": int(now - at), "limits": {}}
     if now - at > STALE:

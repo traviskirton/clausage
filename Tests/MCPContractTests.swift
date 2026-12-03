@@ -23,6 +23,17 @@ final class MCPContractTests: XCTestCase {
         try check(XCTUnwrap(SharedStore.encode(snap)), golden: "app-snapshot.json")
     }
 
+    /// `~/.clausage-mcp/app-usage.json`, what the MCP reads first (`src_app`): the snapshot plus `refreshMinutes`.
+    func testUsageFileMatchesGolden() throws {
+        let snap = SharedStore.Snapshot(limits: [
+            UsageLimit(id: "s", kind: "session", title: "Current session", shortTitle: "Session",
+                       percent: 10, resetsAt: t0.addingTimeInterval(7200), severity: "normal", isActive: true),
+            UsageLimit(id: "w", kind: "weekly_all", title: "Weekly · All models", shortTitle: "Weekly · All",
+                       percent: 93, resetsAt: t0.addingTimeInterval(86_400), severity: "warning")],
+            updated: t0, connected: true)
+        try check(XCTUnwrap(UsageFile.data(snap, refreshMinutes: 1)), golden: "app-usage.json")
+    }
+
     func testWeeklyHistoryMatchesGolden() throws {
         let start = t0.addingTimeInterval(-7 * 86_400)
         let readings = [10.0, 30, 55, 95].enumerated().map { i, p in
@@ -40,7 +51,9 @@ final class MCPContractTests: XCTestCase {
             "historyKey": HistoryStore.key,
             "retentionKey": HistoryRetention.key,
             "archiveDir": HistoryArchive.folder,
-            "archiveFile": "\(HistoryStore.key).json"]
+            "archiveFile": "\(HistoryStore.key).json",
+            "usageFile": ".clausage-mcp/\(UsageFile.name)",
+            "usageRefreshKey": UsageFile.refreshKey]
         let data = try JSONSerialization.data(withJSONObject: keys, options: [.sortedKeys])
         try check(data, golden: "app-keys.json")
     }

@@ -48,6 +48,8 @@ class Base(unittest.TestCase):
         server.JOBS_LOG = os.path.join(server.HOME, "jobs.jsonl")
         server.STATUSLINE_CACHE = os.path.join(server.HOME, "usage-latest.json")
         server.APP_PLIST = os.path.join(self.tmp, "app.plist")
+        server.APP_FILE = os.path.join(self.tmp, "app-usage.json")
+        server.SOURCES_LOG = os.path.join(server.HOME, "sources.log")
         server.API_BASE = "http://127.0.0.1:%d" % self.httpd.server_port
         FakeAPI.status, FakeAPI.delay, FakeAPI.hits, FakeAPI.headers_seen = 200, 0, 0, None
         self.now = time.time()
@@ -71,13 +73,13 @@ class Base(unittest.TestCase):
             json.dump(o, f)
 
     def write_app(self, age=60, **over):
-        snap = {"connected": True, "updated": iso(self.now - age), "limits": [
+        snap = {"connected": True, "updated": iso(self.now - age), "refreshMinutes": 1, "limits": [
             {"kind": "session", "percent": 10, "resetsAt": iso(self.now + 7200), "shortTitle": "Session"},
             {"kind": "weekly_all", "percent": 93, "resetsAt": iso(self.now + 86400), "shortTitle": "Weekly · All"},
             {"kind": "weekly_scoped", "percent": 76, "resetsAt": iso(self.now + 86400), "shortTitle": "Weekly · Fable"}]}
         snap.update(over)
-        with open(server.APP_PLIST, "wb") as f:
-            plistlib.dump({"snapshot": json.dumps(snap).encode()}, f)
+        with open(server.APP_FILE, "w") as f:
+            json.dump(snap, f)
 
     def write_statusline(self, age=30, used=33):
         os.makedirs(server.HOME, exist_ok=True)
@@ -133,15 +135,15 @@ class TestOAuth(Base):
         server.snapshot()
         self.assertEqual(FakeAPI.hits, 1)  # second call did not hit the endpoint
 
-    def test_failures_fall_through_to_app(self):
-        self.write_app()
+    def test_failures_fall_through_to_statusline(self):
+        self.write_statusline()
         for status, body in [(401, b"{}"), (500, b"{}"), (200, b"not json"), (200, b"[1,2]")]:
             with self.subTest(status=status, body=body):
                 if os.path.exists(server.OAUTH_CACHE):
                     os.remove(server.OAUTH_CACHE)
                 self.api(body, status)
                 s = server.snapshot()
-                self.assertEqual(s["source"], "app")
+                self.assertEqual(s["source"], "statusline")
                 self.assertIn("oauth", s["skipped_sources"])
 
     def test_timeout_falls_through(self):
@@ -191,6 +193,54 @@ class TestOAuth(Base):
                 os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v)
 
 
+class TestAppFirst(Base):
+    """The app is the one poller: while its file is fresh, nothing asks Anthropic."""
+    def test_fresh_app_file_wins_without_network(self):
+        self.write_app()
+        for _ in range(3):
+            self.assertEqual(server.snapshot()["source"], "app")
+        self.assertEqual(FakeAPI.hits, 0)
+
+    def test_stale_or_signed_out_app_falls_back_to_oauth(self):
+        for name, kw in [("stale", dict(age=300)), ("signed out", dict(connected=False))]:
+            with self.subTest(name):
+                self.write_app(**kw)
+                s = server.snapshot()
+                self.assertEqual(s["source"], "oauth")
+                self.assertIn("app", s["skipped_sources"])
+
+    def test_age_limit_follows_refresh_setting(self):
+        self.write_app(age=20 * 60, refreshMinutes=15)   # 2 x 15 min + 2 min = 32 min allowed
+        self.assertEqual(server.snapshot()["source"], "app")
+        self.write_app(age=20 * 60, refreshMinutes=5)    # 12 min allowed
+        self.assertEqual(server.snapshot()["source"], "oauth")
+
+    def test_never_opens_the_app_group(self):
+        server.APP_PLIST = "/dev/null/never-opened"     # any open() of it would raise NotADirectoryError
+        self.write_app()
+        self.assertEqual(server.snapshot()["source"], "app")
+
+
+class TestSourcesLog(Base):
+    def test_logs_failures_once_and_says_which_source_won(self):
+        self.api({}, 500)
+        self.write_statusline()
+        server.snapshot()
+        os.remove(server.OAUTH_CACHE) if os.path.exists(server.OAUTH_CACHE) else None
+        server.snapshot()
+        lines = open(server.SOURCES_LOG).read().splitlines()
+        self.assertEqual(len(lines), 1)                   # same failure again: not repeated
+        self.assertIn("used=statusline", lines[0])
+        self.assertIn("app: Clausage app not running", lines[0])
+        self.assertIn("oauth: ", lines[0])
+        self.assertNotIn(SENTINEL, open(server.SOURCES_LOG).read())
+
+    def test_nothing_logged_when_first_source_works(self):
+        self.write_app()
+        server.snapshot()
+        self.assertFalse(os.path.exists(server.SOURCES_LOG))
+
+
 class TestApp(Base):
     def setUp(self):
         super().setUp()
@@ -214,7 +264,9 @@ class TestApp(Base):
 
     def test_missing_and_garbage(self):
         self.assertIn("not installed", server.snapshot()["sources"]["app"])
-        open(server.APP_PLIST, "wb").write(b"garbage")
+        open(server.APP_FILE, "wb").write(b"garbage")
+        self.assertIn("unreadable", server.snapshot()["sources"]["app"])
+        open(server.APP_FILE, "w").write("[1]")
         self.assertIn("unreadable", server.snapshot()["sources"]["app"])
 
 
@@ -306,15 +358,17 @@ class TestAppContract(Base):
         self.assertEqual(server.RETENTION_KEY, k["retentionKey"])
         self.assertEqual(server.ARCHIVE_DIR, k["archiveDir"])
         self.assertEqual(server.HISTORY_KEY + ".json", k["archiveFile"])
+        self.assertEqual(server.APP_FILE_DEFAULT, "~/" + k["usageFile"])
+        self.assertEqual("refreshMinutes", k["usageRefreshKey"])
 
-    def test_snapshot(self):
-        snap = json.loads(self.fixture("app-snapshot.json"))
+    def test_usage_file(self):
+        snap = json.loads(self.fixture("app-usage.json"))
+        self.assertEqual(snap["refreshMinutes"], 1)
         snap["updated"] = iso(self.now - 60)  # the golden's date is fixed; src_app wants a fresh one
-        with open(server.APP_PLIST, "wb") as f:
-            plistlib.dump({server.SNAPSHOT_KEY: json.dumps(snap).encode()}, f)
+        with open(server.APP_FILE, "w") as f:
+            json.dump(snap, f)
         rl = server.src_app()["rate_limits"]
-        self.assertEqual({k: v["used_percentage"] for k, v in rl.items()},
-                         {"five_hour": 10, "seven_day": 93, "seven_day_fable": 76})
+        self.assertEqual({k: v["used_percentage"] for k, v in rl.items()}, {"five_hour": 10, "seven_day": 93})
         self.assertEqual(server._ts(rl["five_hour"]["resets_at"]), server._ts("2026-09-21T16:13:20Z"))
 
     def test_history(self):
@@ -412,6 +466,7 @@ class TestNoLeak(Base):
 class TestProtocol(Base):
     def run_server(self, *lines, args=()):
         env = {**os.environ, "CLAUSAGE_HOME": server.HOME, "CLAUSAGE_APP_PLIST": server.APP_PLIST,
+               "CLAUSAGE_APP_FILE": server.APP_FILE,
                "CLAUSAGE_API_BASE": server.API_BASE, "CLAUSAGE_CREDENTIALS_FILE": self.creds}
         p = subprocess.run([sys.executable, os.path.join(ROOT, "server.py"), *args], input="\n".join(lines) + "\n",
                            capture_output=True, text=True, env=env, timeout=30)
