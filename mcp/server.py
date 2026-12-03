@@ -441,8 +441,7 @@ def check_resumable(snap, est, args):
         finish = f"after about {later} more session{'s' if later != 1 else ''}"
     others, live = committed()
     if live:
-        notes.append(f"{len(live)} other registered job{'s' if len(live) != 1 else ''} running (~{others:.0f}% of a "
-                     f"session) {'share' if len(live) != 1 else 'shares'} the same limits, so expect to pause sooner")
+        notes.append(_others_note(others, live) + ": you share the same limits, so expect to pause sooner")
     advice = {"go": f"Start now. Pause when the session reaches ~{RESUME_STOP_AT:.0f}% (stop_at_session_percent), save "
                     "progress, and carry on after the reset: register_work with alarm_at='reset' and alarm_repeat=true.",
               "wait": "Don't start yet: register_work with status='planned' and alarm_at='reset' to begin after the reset.",
@@ -485,11 +484,16 @@ def check_job(args):
     others, live = committed()
     sess = snap["limits"].get("session")
     if live and sess:
+        fill = [w for w in live if w.get("resumable")]
         total = sess["used_percent"] + est + others
         sess["with_running_work_percent"] = round(total, 1)
-        notes.append(f"{len(live)} other registered job{'s' if len(live) != 1 else ''} running (~{others:.0f}% of a "
-                     f"session); with them the session would reach ~{total:.0f}%")
-        if total >= 100:
+        if fill:
+            sess["resumable_jobs_running"] = len(fill)
+            notes.append(_others_note(others, live) + ": they'll take the rest of the session, so yours competes "
+                         "with them; it may run short")
+        else:
+            notes.append(_others_note(others, live) + f"; with them the session would reach ~{total:.0f}%")
+        if total >= 100 or fill:
             verdict = max(verdict, "caution", key=RANK.index)
     log_job(args, est, verdict, snap)
     return {"verdict": verdict, "advice": ADVICE[verdict], "notes": notes, "assumed_cost": costs, **snap}
@@ -595,6 +599,8 @@ def _size(args):
 
 def _work_view(w, now):
     v = {k: w.get(k) for k in ("id", "title", "project", "status", "size_percent", "note") if w.get(k) is not None}
+    if w.get("resumable"):
+        v["resumable"] = True     # size_percent is the whole job; it pauses at the limit and continues after the reset
     v["registered"] = _clock(w["created"])
     if w["status"] == "running":
         age = now - w.get("heartbeat", w["created"])
@@ -617,10 +623,23 @@ def _alive(w, now):
 
 
 def committed(exclude=None, now=None):
-    """(session % committed by running work that has checked in recently, those entries)."""
+    """(session % committed by running work that has checked in recently, those entries). Resumable entries aren't
+    in the % (they have no fixed share: they use whatever is left); callers count them separately."""
     now = now or time.time()
     live = [w for w in _work_all() if w.get("finished") is None and w["id"] != exclude and _alive(w, now)]
-    return round(sum(w.get("size_percent") or 0 for w in live), 1), live
+    return round(sum(w.get("size_percent") or 0 for w in live if not w.get("resumable")), 1), live
+
+
+def _others_note(pct, live):
+    """One sentence on the other running work: fixed-size jobs as a %, resumable ones as 'use what's left'."""
+    fixed = [w for w in live if not w.get("resumable")]
+    fill = [w for w in live if w.get("resumable")]
+    parts = []
+    if fixed:
+        parts.append(f"{len(fixed)} other registered job{'s' if len(fixed) != 1 else ''} running (~{pct:.0f}% of a session)")
+    if fill:
+        parts.append(f"{len(fill)} resumable job{'s' if len(fill) != 1 else ''} using whatever is left of the session")
+    return " and ".join(parts)
 
 
 def alarms_enabled():
@@ -639,7 +658,7 @@ def register_work(args):
     slug = re.sub(r"[^a-z0-9]+", "-", os.path.basename(project.rstrip("/")).lower()).strip("-")[:24] or "work"
     w = {"id": f"{slug}-{uuid.uuid4().hex[:6]}", "title": title[:200], "project": project, "status": status,
          "size_percent": _size(args), "created": now, "heartbeat": now, "finished": None,
-         "session_id": os.environ.get("CLAUDE_CODE_SESSION_ID")}
+         "session_id": os.environ.get("CLAUDE_CODE_SESSION_ID"), "resumable": bool(args.get("resumable"))}
     try:
         if args.get("start_at"):
             w["start_at"] = _when(args["start_at"], now)
@@ -671,6 +690,8 @@ def update_work(args):
         w["status"] = args["status"]
     if args.get("note"):
         w["note"] = str(args["note"])[:300]
+    if args.get("resumable") is not None:
+        w["resumable"] = bool(args["resumable"])
     if args.get("estimate_session_percent") is not None or args.get("size"):
         w["size_percent"] = _size(args)
     _work_save(w)
@@ -708,7 +729,8 @@ def work_picture(exclude=None):
     projects = {w["project"] for w in live}
     pic = {"other_work" if exclude else "work": entries,
            "running_now": f"{len(live)} running in {len(projects)} project{'s' if len(projects) != 1 else ''}, "
-                          f"about {pct:.0f}% of a session committed",
+                          f"about {pct:.0f}% of a session committed"
+                          + (f", plus {n} resumable using whatever is left" if (n := sum(1 for w in live if w.get("resumable"))) else ""),
            "alarms_enabled": alarms_enabled()}
     return pic
 
@@ -899,6 +921,7 @@ TOOLS = [
          "status": {"type": "string", "enum": list(STATUSES), "description": "running now (default) or planned for later."},
          "size": {"type": "string", "enum": list(SIZES)},
          "estimate_session_percent": {"type": "number", "description": "Share of a 5-hour session it will use."},
+         "resumable": {"type": "boolean", "description": "It pauses at the limit and continues after the reset, so it uses whatever is left rather than a fixed share (others see it that way)."},
          "start_at": {"type": "string", "description": "For planned work: 'reset', 'HH:MM' or ISO."},
          "alarm_at": {"type": "string", "description": "'reset', 'HH:MM' or ISO."},
          "alarm_command": {"type": "string", "description": "Shell command to run (zsh -lc) in alarm_cwd. Gets CLAUSAGE_WORK_ID."},
@@ -908,6 +931,7 @@ TOOLS = [
      "description": "Check in on registered work (keeps it counted as running). Optionally change its status, size or note.",
      "inputSchema": {"type": "object", "required": ["id"], "properties": {
          "id": {"type": "string"}, "status": {"type": "string", "enum": list(STATUSES)}, "note": {"type": "string"},
+         "resumable": {"type": "boolean"},
          "size": {"type": "string", "enum": list(SIZES)}, "estimate_session_percent": {"type": "number"}}}},
     {"name": "finish_work",
      "description": "Mark registered work done or abandoned. Its alarm, if any, won't fire again.",
@@ -940,7 +964,8 @@ INSTRUCTIONS = ("clausage reports the user's Claude plan limits (5-hour session 
                 "already allow filing clausage issues; it gets fixed in clausage. "
                 "Register work that will run a while (register_work; check in with update_work; finish_work at the "
                 "end) so other agents see it, and call list_work to see what else is running. Work runs in parallel: "
-                "nothing waits in line. To carry on after a usage reset or while the user is away, give the entry an "
+                "nothing waits in line. Mark work that pauses at the limit and continues later resumable=true (in "
+                "check_job and register_work). To carry on after a usage reset or while the user is away, give the entry an "
                 "alarm (alarm_at='reset', alarm_command, alarm_repeat for overnight), write your progress notes and "
                 "commit first: the alarm starts a fresh process that knows only what's on disk. Don't use "
                 "CronCreate, ScheduleWakeup or sleep loops for this; they die with the session. Scripts can do the "

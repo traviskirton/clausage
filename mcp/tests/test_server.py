@@ -566,6 +566,24 @@ class TestWork(Base):
         self.assertEqual(r["verdict"], "caution")
         self.assertTrue(any("2 other registered jobs" in n for n in r["notes"]))
 
+    def test_resumable_work_counts_as_what_is_left(self):
+        """Issue #1: a registered resumable loop isn't a fixed share; others see it as taking the rest."""
+        self.reg(size="small")                                             # 2%
+        loop = self.reg(title="overnight loop", size="overnight", resumable=True, project_dir="/x/loop")
+        self.assertEqual(server.committed()[0], 2.0)                       # the loop isn't in the fixed %
+        pic = server.list_work({})
+        self.assertIn("about 2% of a session committed, plus 1 resumable using whatever is left", pic["running_now"])
+        self.assertTrue([e for e in pic["work"] if e["id"] == loop][0]["resumable"])
+        r = server.check_job({"size": "small"})                            # 40 + 2 + 2: fits, but competes
+        self.assertEqual(r["verdict"], "caution")
+        self.assertEqual(r["limits"]["session"]["resumable_jobs_running"], 1)
+        self.assertTrue(any("take the rest of the session" in n for n in r["notes"]))
+        r = server.check_job({"size": "small", "resumable": True})
+        self.assertEqual(r["verdict"], "go")
+        self.assertTrue(any("1 resumable job using whatever is left" in n for n in r["notes"]))
+        server.update_work({"id": loop, "resumable": False})               # can be switched off
+        self.assertEqual(server.committed()[0], 62.0)
+
     def test_cli(self):
         env = {**os.environ, "CLAUSAGE_HOME": server.HOME, "CLAUSAGE_APP_FILE": server.APP_FILE,
                "CLAUSAGE_APP_HISTORY_FILE": server.APP_HISTORY_FILE, "CLAUSAGE_API_BASE": server.API_BASE,

@@ -22,7 +22,7 @@ Restart Claude Code (or reload the VS Code window). Needs `python3` and Claude C
 | `get_usage` | % used and left, reset time, even-pace mark, projected runout, per limit |
 | `get_history` | past weeks from the Clausage app's saved readings: final % (or so far), peak, % used each day, newest first |
 | `check_job` | `go` / `caution` / `wait` / `stop` for a job of a given size (`small`, `medium`, `large`, `overnight`, or a % of a session), counting other registered work that's running. With `resumable: true` (work that can pause at the limit and continue after the reset), it says whether the job can make progress now, where to pause, how much of it this session covers, and roughly when it'll finish |
-| `register_work` / `update_work` / `finish_work` | tell clausage about work you're doing or planning, check in, and mark it done, so every agent can see what's committed |
+| `register_work` / `update_work` / `finish_work` | tell clausage about work you're doing or planning, check in, and mark it done, so every agent can see what's committed. `resumable: true` marks work that pauses at the limit and carries on after the reset: others see it as using whatever is left, not a fixed share |
 | `report_bug` | when clausage itself misbehaves: drafts a GitHub issue for this project with diagnostics that are safe to post, plus a duplicate search, a `gh` command and a pre-filled link. The agent shows you the draft and files it only with your OK |
 | `list_work` | all registered work across projects: running, quiet (no check-in for 45 min), planned, alarms, and the session % committed |
 
@@ -70,6 +70,6 @@ Every `check_job` call appends one line to `~/.clausage-mcp/jobs.jsonl` (mode 60
 python3 -m unittest discover -s tests -v
 ```
 
-66 tests, no network beyond localhost, no real credentials: parsing for each source (both API response shapes), HTTP failures (401/429/500/timeout/garbage) falling through, credential edge cases, a token-leak check on every failure path, the stdio protocol, the verdict table, and the installer in a fake HOME.
+67 tests, no network beyond localhost, no real credentials: parsing for each source (both API response shapes), HTTP failures (401/429/500/timeout/garbage) falling through, credential edge cases, a token-leak check on every failure path, the stdio protocol, the verdict table, and the installer in a fake HOME.
 
 Not supported yet: a custom `CLAUDE_CONFIG_DIR` on macOS (Claude Code uses a different Keychain item name for it).
