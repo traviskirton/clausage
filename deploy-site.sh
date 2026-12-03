@@ -25,7 +25,7 @@ FTP_PASS=$(security find-generic-password -s "$SITE_KEYCHAIN_SERVICE" -a "$SITE_
 # mcp/server.py. Every deploy that changes what's served from mcp/ needs a new VERSION, and is tagged mcp-<version>.
 MCP_FILES=(install.sh server.py statusline.sh)
 MCP_PATHS=(mcp/install.sh mcp/server.py mcp/statusline.sh)
-MCP_VER=$(sed -n 's/^VERSION = "\(.*\)"$/\1/p' mcp/server.py)
+MCP_VER=$(sed -n 's/^VERSION = "\([^"]*\)".*/\1/p' mcp/server.py)
 [[ -n "$MCP_VER" ]] || die "can't read VERSION from mcp/server.py"
 [[ -z "$(git status --porcelain -- $MCP_PATHS)" ]] || die "commit the mcp/ changes before deploying"
 LAST=$(git tag --list 'mcp-*' --sort=-v:refname | head -1)
