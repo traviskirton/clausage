@@ -867,8 +867,9 @@ def report_bug(args):
         "step_2_file_with_gh": f"gh issue create -R {REPO} --title {json.dumps(title)} --body-file {_scrub(draft)}",
         "step_2_or_open_link": (f"https://github.com/{REPO}/issues/new?template=agent-report.md&title={q(title)}"
                                 f"&body={q(url_body)}"),
-        "instructions": ("Show the user this title and body, and the duplicate search. File it only with their OK: "
-                         "the issue is public, under their GitHub account. Use step_2_file_with_gh if `gh` is signed "
+        "instructions": ("Check the duplicate search first. The issue is public, under the user's GitHub account: "
+                         "show them the draft and file it with their OK, unless their instructions already allow "
+                         "filing clausage issues, in which case file it right away. Use step_2_file_with_gh if `gh` is signed "
                          "in, otherwise give them step_2_or_open_link. If an open issue already matches, add a "
                          "comment there instead (gh issue comment <n> -R " + REPO + " --body-file <draft>). Then tell "
                          "them the issue link, and don't work around the problem in their code meanwhile."),
@@ -934,9 +935,9 @@ INSTRUCTIONS = ("clausage reports the user's Claude plan limits (5-hour session 
                 "Scripts and background jobs (launchd, cron, loops, headless claude -p) read usage by running "
                 "`python3 ~/.clausage-mcp/server.py --json`, which prints what get_usage returns. Don't import "
                 "server.py, set its CLAUSAGE_* overrides, skip its sources, or call Anthropic's usage endpoint "
-                "yourself. If clausage fails, hangs or returns something wrong, don't work around it: call report_bug, "
-                "show the user the draft, and with their OK file it on GitHub (gh, or the link it returns); it gets "
-                "fixed in clausage. "
+                "yourself. If clausage fails, hangs or returns something wrong, don't work around it: call report_bug "
+                "and file it on GitHub (gh, or the link it returns). Ask the user first unless their instructions "
+                "already allow filing clausage issues; it gets fixed in clausage. "
                 "Register work that will run a while (register_work; check in with update_work; finish_work at the "
                 "end) so other agents see it, and call list_work to see what else is running. Work runs in parallel: "
                 "nothing waits in line. To carry on after a usage reset or while the user is away, give the entry an "

@@ -717,7 +717,7 @@ class TestReportBug(Base):
         self.assertTrue(r["step_2_or_open_link"].startswith(f"https://github.com/{server.REPO}/issues/new?template=agent-report.md&title=get_history%20empty"))
         self.assertIn(f"gh issue create -R {server.REPO}", r["step_2_file_with_gh"])
         self.assertIn("is%3Aissue", r["step_1_check_duplicates"])
-        self.assertIn("only with their OK", r["instructions"])
+        self.assertIn("unless their instructions already allow", r["instructions"])
         self.assertEqual(open(os.path.join(server.HOME, "bug-report.md")).read(), r["body"])
         self.assertIn("required", server.report_bug({"title": "x"})["error"])
 
