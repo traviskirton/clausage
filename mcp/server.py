@@ -386,10 +386,80 @@ ADVICE = {"go": "Fits in every limit.",
           "stop": "Won't fit this week. Shrink it, use a cheaper model, or wait for the weekly reset."}
 
 
+RESUME_STOP_AT = 95.0      # a resumable job pauses when the session reaches this %, leaving headroom to save progress
+RESUME_WEEK_STOP_AT = 98.0
+RESUME_MIN_USEFUL = 2.0    # less session than this left: not worth starting before the reset
+SESSION_SECONDS = 5 * 3600
+
+
+def check_resumable(snap, est, args):
+    """For a job that can stop and pick up again: can it make progress now, how far will it get, when will it end?
+    The verdict is about starting, not fitting: go if there's room in the session and the week."""
+    lims = snap["limits"]
+    sess = lims.get("session") or {}
+    now = time.time()
+    used = sess.get("used_percent", 0.0)
+    usable_now = max(0.0, RESUME_STOP_AT - used)
+    week_cap, week_limit = None, None              # how much of the job (in session %) the week still allows
+    for name, lim in lims.items():
+        if name == "session":
+            continue
+        cap = max(0.0, RESUME_WEEK_STOP_AT - lim["used_percent"]) / WEEK_PER_SESSION
+        if week_cap is None or cap < week_cap:
+            week_cap, week_limit = cap, (name, lim)
+    notes = []
+    if week_cap is not None and week_cap < RESUME_MIN_USEFUL:
+        name, lim = week_limit
+        verdict = "stop"
+        notes.append(f"{name} is at {lim['used_percent']:.0f}%: nothing more until it resets"
+                     + (f" {lim['resets_at']} (in {lim['resets_in']})" if lim.get("resets_at") else ""))
+    elif usable_now < RESUME_MIN_USEFUL:
+        verdict = "wait"
+        notes.append(f"session is at {used:.0f}%: start after it resets"
+                     + (f" {sess['resets_at']} (in {sess['resets_in']})" if sess.get("resets_at") else ""))
+    else:
+        verdict = "go"
+    now_part = 0.0 if verdict != "go" else min(usable_now, week_cap if week_cap is not None else usable_now, est)
+    remaining = max(0.0, est - now_part)
+    per_session = RESUME_STOP_AT                    # a fresh session gives about this much before pausing
+    later = int(-(-remaining // per_session)) if remaining > 0 else 0
+    week_left_after = None if week_cap is None else max(0.0, week_cap - now_part)
+    if week_cap is not None and remaining > (week_left_after or 0):
+        name, lim = week_limit
+        fits = now_part + (week_left_after or 0)
+        notes.append(f"{name}: about {100 * fits / est:.0f}% of the job fits before the weekly reset"
+                     + (f" {lim['resets_at']} (in {lim['resets_in']})" if lim.get("resets_at") else "")
+                     + "; the rest continues after it")
+    reset = sess.get("resets_at_unix")
+    if remaining <= 0:
+        finish = "this session" if verdict == "go" else "the next session"
+    elif reset:
+        finish = f"the session starting {_clock(reset + (later - 1) * SESSION_SECONDS)}, at the earliest"
+    else:
+        finish = f"after about {later} more session{'s' if later != 1 else ''}"
+    others, live = committed()
+    if live:
+        notes.append(f"{len(live)} other registered job{'s' if len(live) != 1 else ''} running (~{others:.0f}% of a "
+                     f"session) {'share' if len(live) != 1 else 'shares'} the same limits, so expect to pause sooner")
+    advice = {"go": f"Start now. Pause when the session reaches ~{RESUME_STOP_AT:.0f}% (stop_at_session_percent), save "
+                    "progress, and carry on after the reset: register_work with alarm_at='reset' and alarm_repeat=true.",
+              "wait": "Don't start yet: register_work with status='planned' and alarm_at='reset' to begin after the reset.",
+              "stop": "The week is used up: register_work with an alarm at the weekly reset, or wait for it."}[verdict]
+    res = {"verdict": verdict, "advice": advice, "notes": notes, "resumable": True,
+           "job_size_percent": round(est, 1), "usable_now_percent": round(usable_now, 1),
+           "stop_at_session_percent": RESUME_STOP_AT,
+           "covers_percent_of_job": round(min(100.0, 100 * now_part / est), 1) if est > 0 else 100.0,
+           "sessions_needed": (1 if now_part > 0 else 0) + later, "est_finish": finish, **snap}
+    log_job(args, est, verdict, snap)
+    return res
+
+
 def check_job(args):
     snap = snapshot()
     if "error" in snap:
         return snap
+    if args.get("resumable"):
+        return check_resumable(snap, _size(args), args)
     est = args.get("estimate_session_percent")
     if est is None:
         est = SIZES.get(args.get("size") or "medium", 10)
@@ -429,6 +499,7 @@ def log_job(args, est, verdict, snap):
         rec = {"at": round(time.time()), "session_id": os.environ.get("CLAUDE_CODE_SESSION_ID"),
                "project": os.environ.get("CLAUDE_PROJECT_DIR"), "size": args.get("size"),
                "estimate_session_percent": est, "description": str(args.get("description") or "")[:300],
+               "resumable": bool(args.get("resumable")),
                "verdict": verdict, "source": snap["source"], "age_seconds": snap["age_seconds"],
                "used": {k: v["used_percent"] for k, v in snap["limits"].items()},
                "resets_in": {k: v.get("resets_in") for k, v in snap["limits"].items()}}
@@ -717,9 +788,10 @@ TOOLS = [
      "inputSchema": {"type": "object", "properties": {
          "weeks": {"type": "integer", "description": "How many weeks back, the current one included (default 4)."}}}},
     {"name": "check_job",
-     "description": "Before starting a big job, check it fits in the remaining session and weekly limits. Returns verdict go/caution/wait/stop with reasons. Give estimate_session_percent (share of a 5h session the job will use) or size small(2%)/medium(10%)/large(30%)/overnight(60%).",
+     "description": "Before starting a big job, check it fits in the remaining session and weekly limits. Returns verdict go/caution/wait/stop with reasons. Give estimate_session_percent (share of a 5h session the job will use; can be over 100) or size small(2%)/medium(10%)/large(30%)/overnight(60%). Size it honestly. If the job can stop and pick up again later (a loop, a batch, work with progress notes), set resumable=true: the verdict then says whether it can make progress now (not whether it all fits), with usable_now_percent, stop_at_session_percent (pause there), covers_percent_of_job, sessions_needed and est_finish.",
      "inputSchema": {"type": "object", "properties": {
          "estimate_session_percent": {"type": "number"},
+         "resumable": {"type": "boolean", "description": "The job can pause at the limit and continue after the reset."},
          "size": {"type": "string", "enum": list(SIZES)},
          "description": {"type": "string", "description": "What the job is (for the record)."}}}},
     {"name": "register_work",
@@ -752,7 +824,8 @@ TOOLS = [
 INSTRUCTIONS = ("clausage reports the user's Claude plan limits (5-hour session and weekly). "
                 "Before starting big work (subagents, workflows, /loop, long renders or builds, overnight runs, "
                 "multi-file refactors) call check_job with a size or estimate and tell the user the verdict if it is "
-                "not 'go'. Call get_usage when the user asks how much is left or what fits before a reset. "
+                "not 'go'. Size jobs honestly; for work that can pause and continue after a reset, pass "
+                "resumable=true instead of shrinking the estimate. Call get_usage when the user asks how much is left or what fits before a reset. "
                 "Call get_history for past weeks (last week's total, heavy days, week-to-week comparisons). "
                 "Scripts and background jobs (launchd, cron, loops, headless claude -p) read usage by running "
                 "`python3 ~/.clausage-mcp/server.py --json`, which prints what get_usage returns. Don't import "

@@ -654,6 +654,45 @@ class TestAlarm(Base):
         self.assertIn("Don't use CronCreate", server.INSTRUCTIONS)
 
 
+class TestResumable(Base):
+    """check_job(resumable=True): can the job make progress now, not does it all fit. Fake usage: session 40%
+    (resets in 1h), week 50%, week_sonnet 20%."""
+    def test_big_honest_job_gets_go_with_plan(self):
+        self.assertIn(server.check_job({"estimate_session_percent": 250})["verdict"], ("wait", "stop"))  # without the flag
+        r = server.check_job({"estimate_session_percent": 250, "resumable": True})
+        self.assertEqual(r["verdict"], "go")
+        self.assertEqual((r["usable_now_percent"], r["stop_at_session_percent"]), (55.0, 95.0))
+        self.assertEqual(r["covers_percent_of_job"], 22.0)            # 55 of 250
+        self.assertEqual(r["sessions_needed"], 4)                      # now + ceil(195 / 95)
+        self.assertIn("session starting", r["est_finish"])
+        self.assertTrue(any("fits before the weekly reset" in n for n in r["notes"]))  # week: (98-50)/0.2 = 240 < 250
+        self.assertIn("alarm_repeat", r["advice"])
+
+    def test_small_job_finishes_this_session(self):
+        r = server.check_job({"size": "medium", "resumable": True})
+        self.assertEqual((r["verdict"], r["covers_percent_of_job"], r["sessions_needed"], r["est_finish"]),
+                         ("go", 100.0, 1, "this session"))
+
+    def test_session_used_up_waits_for_reset(self):
+        os.remove(self.creds)
+        self.write_app(session=97)
+        r = server.check_job({"size": "large", "resumable": True})
+        self.assertEqual((r["verdict"], r["covers_percent_of_job"], r["sessions_needed"]), ("wait", 0.0, 1))
+        self.assertIn("session starting", r["est_finish"])          # all of it after the reset
+        self.assertIn("status='planned'", r["advice"])
+
+    def test_week_used_up_stops(self):
+        self.api({"five_hour": {"utilization": 10, "resets_at": iso(self.now + 3600)},
+                  "seven_day": {"utilization": 99, "resets_at": iso(self.now + 86400)}})
+        r = server.check_job({"size": "large", "resumable": True})
+        self.assertEqual(r["verdict"], "stop")
+        self.assertTrue(any("seven_day" in n or "week" in n for n in r["notes"]))
+
+    def test_logged_as_resumable(self):
+        server.check_job({"size": "small", "resumable": True})
+        self.assertTrue(json.loads(open(server.JOBS_LOG).read().splitlines()[-1])["resumable"])
+
+
 class TestInstaller(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
