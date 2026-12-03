@@ -6,6 +6,7 @@
 #   ./release.sh                     rebuild/publish the current version as-is
 #   ./release.sh 1.2.0 --no-upload   do everything except upload (output in release/)
 #   ./release.sh 1.2.0 --keep-installed   leave /Applications/Clausage.app alone
+#   ./release.sh 1.2.0 --mac-only   skip the iPhone archive (a release with no iPhone changes)
 #
 # Release notes come first: tools/release-notes.sh <version> drafts release-notes/<version>.md, you approve it, and it's
 # committed. This script refuses a version without approved notes. Each update's headline sentence goes in the appcast
@@ -35,11 +36,12 @@ GEN_APPCAST="build/SourcePackages/artifacts/sparkle/Sparkle/bin/generate_appcast
 
 die() { echo "error: $*" >&2; exit 1; }
 
-UPLOAD=1; VERSION=""; INSTALL_PREVIOUS=1
+UPLOAD=1; VERSION=""; INSTALL_PREVIOUS=1; IOS=1
 for a in "$@"; do
   case "$a" in
     --no-upload) UPLOAD=0 ;;
     --keep-installed) INSTALL_PREVIOUS=0 ;;
+    --mac-only) IOS=0 ;;
     [0-9]*.[0-9]*) [[ "$a" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]] || die "bad version '$a'"; VERSION="$a" ;;
     *) die "unknown argument '$a'" ;;
   esac
@@ -129,13 +131,18 @@ echo "Releasing $VER (build $BUILD), notarized"
 
 # 2b. The iPhone app, same build, archived into Xcode's Archives folder so it shows in Window → Organizer, ready to
 # upload to App Store Connect from there. Before anything is published, so a failure here stops the release.
-IOS_ARCHIVE="$HOME/Library/Developer/Xcode/Archives/$(date +%F)/ClausageiOS-$BUILD.xcarchive"
-rm -rf "$IOS_ARCHIVE"
-xcodebuild -project Clausage.xcodeproj -scheme ClausageiOS -configuration Release -destination 'generic/platform=iOS' \
-  -derivedDataPath build -archivePath "$IOS_ARCHIVE" -allowProvisioningUpdates -quiet archive \
-  || die "archiving the iPhone app failed"
-IOS_VER=$(/usr/libexec/PlistBuddy -c "Print :ApplicationProperties:CFBundleShortVersionString" "$IOS_ARCHIVE/Info.plist")
-echo "Archived Clausage for iPhone $IOS_VER ($BUILD): upload it from Xcode → Window → Organizer."
+# --mac-only skips it; the iPhone app's next archive just gets a later build number.
+if (( IOS )); then
+  IOS_ARCHIVE="$HOME/Library/Developer/Xcode/Archives/$(date +%F)/ClausageiOS-$BUILD.xcarchive"
+  rm -rf "$IOS_ARCHIVE"
+  xcodebuild -project Clausage.xcodeproj -scheme ClausageiOS -configuration Release -destination 'generic/platform=iOS' \
+    -derivedDataPath build -archivePath "$IOS_ARCHIVE" -allowProvisioningUpdates -quiet archive \
+    || die "archiving the iPhone app failed"
+  IOS_VER=$(/usr/libexec/PlistBuddy -c "Print :ApplicationProperties:CFBundleShortVersionString" "$IOS_ARCHIVE/Info.plist")
+  echo "Archived Clausage for iPhone $IOS_VER ($BUILD): upload it from Xcode → Window → Organizer."
+else
+  echo "Mac only (--mac-only): no iPhone archive."
+fi
 
 # 3. Zip + appcast (release/ keeps earlier zips so the appcast lists history)
 mkdir -p release
