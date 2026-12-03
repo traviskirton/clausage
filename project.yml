@@ -18,7 +18,7 @@ settings:
     SWIFT_VERSION: "5.0"
     DEVELOPMENT_TEAM: G3GED29J33
     CODE_SIGN_STYLE: Automatic
-    MARKETING_VERSION: "0.0.14"
+    MARKETING_VERSION: "0.0.15"
     # iPhone app and its widgets: the App Store version, separate from the Mac's 0.0.x (release.sh's MARKETING_VERSION
     # bump never touches it). 1.0 since 2026-12-01, for the first App Review submission; raise it (1.0.1, 1.1…) for
     # each later App Store release. The build number stays shared (CURRENT_PROJECT_VERSION).
