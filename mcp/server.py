@@ -9,7 +9,9 @@ Sources, first fresh one wins:
   statusline ~/.clausage-mcp/usage-latest.json, written by the optional statusline shim
 Why a source was passed over goes to ~/.clausage-mcp/sources.log.
 History (get_history) comes from the Clausage app's hourly weekly readings: ~/.clausage-mcp/app-history.json.
-`python3 server.py --check` prints the source used and the percentages.
+`python3 server.py --check` prints the source used and the percentages, for people.
+`python3 server.py --json` prints exactly what get_usage returns, as JSON (exit 1 if no source worked). It's the
+supported way for scripts and background jobs to read usage: don't import this file or set CLAUSAGE_* overrides.
 """
 import json, os, subprocess, sys, time, urllib.error, urllib.request
 from datetime import datetime
@@ -359,7 +361,7 @@ def snapshot():
         if reset and reset > now:
             elapsed = max(60, length - (reset - now))
             pace = used / elapsed
-            lim.update(resets_at=_clock(reset), resets_in=_dur(reset - now),
+            lim.update(resets_at=_clock(reset), resets_in=_dur(reset - now), resets_at_unix=int(reset),
                        even_pace_percent=round(min(100, 100 * elapsed / length), 1))
             if 0 < pace and used < 100:
                 runout = now + (100 - used) / pace
@@ -446,7 +448,12 @@ INSTRUCTIONS = ("clausage reports the user's Claude plan limits (5-hour session 
                 "Before starting big work (subagents, workflows, /loop, long renders or builds, overnight runs, "
                 "multi-file refactors) call check_job with a size or estimate and tell the user the verdict if it is "
                 "not 'go'. Call get_usage when the user asks how much is left or what fits before a reset. "
-                "Call get_history for past weeks (last week's total, heavy days, week-to-week comparisons).")
+                "Call get_history for past weeks (last week's total, heavy days, week-to-week comparisons). "
+                "Scripts and background jobs (launchd, cron, loops, headless claude -p) read usage by running "
+                "`python3 ~/.clausage-mcp/server.py --json`, which prints what get_usage returns. Don't import "
+                "server.py, set its CLAUSAGE_* overrides, skip its sources, or call Anthropic's usage endpoint "
+                "yourself. If clausage fails, hangs or returns something odd, tell the user what happened (what, "
+                "when, the error) instead of working around it; it gets fixed in clausage.")
 
 
 def handle(msg):
@@ -485,6 +492,10 @@ def main():
 
 
 if __name__ == "__main__":
+    if "--json" in sys.argv:
+        s = snapshot()
+        print(json.dumps(s, indent=1))
+        sys.exit(1 if "error" in s else 0)
     if "--check" in sys.argv:
         s = snapshot()
         if "error" in s:

@@ -490,6 +490,24 @@ class TestProtocol(Base):
         p = self.run_server(args=["--check"])
         self.assertEqual(p.returncode, 1); self.assertIn("No usage source", p.stdout)
 
+    def test_json_cli_is_get_usage(self):
+        self.write_app()
+        p = self.run_server(args=["--json"])
+        self.assertEqual(p.returncode, 0)
+        s = json.loads(p.stdout)
+        self.assertEqual(s["source"], "app")
+        self.assertTrue(set(s["limits"]["session"]) >= {"used_percent", "left_percent", "resets_in", "resets_at_unix"})
+        self.assertAlmostEqual(s["limits"]["session"]["resets_at_unix"], self.now + 7200, delta=2)
+        self.assertEqual(FakeAPI.hits, 0)
+        os.remove(server.APP_FILE); os.remove(self.creds)
+        p = self.run_server(args=["--json"])
+        self.assertEqual(p.returncode, 1)
+        self.assertIn("sources", json.loads(p.stdout))
+
+    def test_instructions_point_scripts_at_json(self):
+        self.assertIn("server.py --json", server.INSTRUCTIONS)
+        self.assertIn("instead of working around it", server.INSTRUCTIONS)
+
 
 class TestInstaller(unittest.TestCase):
     def setUp(self):

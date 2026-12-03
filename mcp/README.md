@@ -13,6 +13,7 @@ Restart Claude Code (or reload the VS Code window). Needs `python3` and Claude C
 - `… | sh -s -- --statusline` also adds a statusline shim as an extra source (it keeps your current statusline running).
 - `… | sh -s uninstall` removes everything and puts your old statusline back.
 - `python3 ~/.clausage-mcp/server.py --check` shows which source works and your percentages.
+- `python3 ~/.clausage-mcp/server.py --json` prints the same thing `get_usage` returns, as JSON (exit 1 if no source worked). Scripts and background jobs should read usage this way, not by importing `server.py`.
 
 ## What Claude gets
 
