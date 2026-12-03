@@ -36,6 +36,10 @@ Scripts can use the same tools from the shell: `python3 ~/.clausage-mcp/server.p
 
 The server tells Claude to call `check_job` before big work (subagents, workflows, `/loop`, overnight runs), so you don't need to ask.
 
+## Versions
+
+The clausage MCP has its own version number (`VERSION` in `server.py`, shown by `--diagnose` as `clausage_mcp`), separate from the Clausage app's 0.0.x. Every change to the MCP that's published gets a new version and a `mcp-<version>` tag; app releases are tagged `release-<version>`. GitHub issues are labelled `mcp` or `app`.
+
 ## Where the numbers come from
 
 First source that works wins:

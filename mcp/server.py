@@ -17,7 +17,7 @@ supported way for scripts and background jobs to read usage: don't import this f
 import json, os, platform, re, subprocess, sys, time, urllib.error, urllib.parse, urllib.request, uuid
 from datetime import datetime
 
-VERSION = "0.4.0"
+VERSION = "0.4.1"  # the clausage MCP's own version (not the Clausage app's 0.0.x); bump on every deploy that changes mcp/
 REPO = "traviskirton/clausage"  # where bugs go: report_bug drafts an issue here
 HOME = os.path.expanduser(os.environ.get("CLAUSAGE_HOME", "~/.clausage-mcp"))
 STATUSLINE_CACHE = os.path.expanduser(os.environ.get("CLAUSAGE_CACHE", os.path.join(HOME, "usage-latest.json")))
@@ -833,13 +833,13 @@ def _age(path):
 
 def diagnose():
     """A report that's safe to paste into a public issue."""
-    d = {"clausage": VERSION, "python": platform.python_version(), "macos": platform.mac_ver()[0] or platform.platform()}
+    d = {"clausage_mcp": VERSION, "python": platform.python_version(), "macos": platform.mac_ver()[0] or platform.platform()}
     try:
         r = subprocess.run(["/usr/bin/defaults", "read", APP_INFO, "CFBundleShortVersionString"],
                            capture_output=True, text=True, timeout=5)
-        d["app"] = r.stdout.strip() or "not installed"
+        d["clausage_app"] = r.stdout.strip() or "not installed"
     except Exception:
-        d["app"] = "unknown"
+        d["clausage_app"] = "unknown"
     app = {"usage file": _age(APP_FILE), "history file": _age(APP_HISTORY_FILE)}
     try:
         with open(APP_FILE) as f:

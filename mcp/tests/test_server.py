@@ -716,7 +716,8 @@ class TestReportBug(Base):
         self.write_app()
         server.register_work({"title": "secret project codename", "project_dir": "/Users/someone/Dev/secret"})
         d = json.dumps(server.diagnose())
-        self.assertIn('"clausage": "%s"' % server.VERSION, d)
+        self.assertIn('"clausage_mcp": "%s"' % server.VERSION, d)
+        self.assertIn('"clausage_app": ', d)
         for bad in (SENTINEL, "secret", "93", os.path.expanduser("~")):  # token, work titles, usage %, home path
             self.assertNotIn(bad, d)
         self.assertIn('"work entries": 1', d)
@@ -755,7 +756,7 @@ class TestReportBug(Base):
         p = subprocess.run([sys.executable, os.path.join(ROOT, "server.py"), "--diagnose"], capture_output=True,
                            text=True, env=env, timeout=30)
         self.assertEqual(p.returncode, 0, p.stderr)
-        self.assertEqual(json.loads(p.stdout)["clausage"], server.VERSION)
+        self.assertEqual(json.loads(p.stdout)["clausage_mcp"], server.VERSION)
 
 
 class TestInstaller(unittest.TestCase):

@@ -1,8 +1,8 @@
 ---
 name: Bug report from an agent
-about: Drafted by an AI agent with clausage's report_bug tool
+about: A clausage MCP problem, drafted by an AI agent with its report_bug tool
 title: ""
-labels: bug, agent-report
+labels: bug, agent-report, mcp
 ---
 
 ### What happened
